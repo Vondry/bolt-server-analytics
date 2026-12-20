@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-20
+
+### Changed
+
+- Requires Twig 3.32 or newer (was 3.30). This rules out the Twig versions with the sandbox and
+  autoescaping vulnerabilities fixed in 3.31.0 and 3.31.1. If your site has an older Twig,
+  update with `-W` (`composer update tomvondracek/bolt-request-analytics -W`), otherwise Composer keeps the extension at its current
+  version.
+- The minimum Symfony versions are raised: `symfony/cache` 6.4.53 and, on Symfony 7,
+  `symfony/lock` 7.4.26.
+
+### Development
+
+- Development dependencies updated: Rector 2.9.7 and ECS 13.3.27.
+
 ## [1.2.4] - 2026-12-11
 
 ### Development
@@ -128,7 +143,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Translations into every language of Bolt's backend, plus Portuguese and
   Romanian.
 
-[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.4...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.5...HEAD
+[1.2.5]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.1...v1.2.2
