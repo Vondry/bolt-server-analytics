@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-20
+
 ### Development
 
 - Removed the `config.policy` exception for api-platform/core: the security fixes are now also in
@@ -150,7 +152,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Translations into every language of Bolt's backend, plus Portuguese and
   Romanian.
 
-[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.5...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.6...HEAD
+[1.2.6]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.5...v1.2.6
 [1.2.5]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.2...v1.2.3
