@@ -37,7 +37,7 @@
         "phpstan/phpstan-deprecation-rules": "2.0.7",
         "phpstan/phpstan-phpunit": "2.1.11",
         "phpstan/phpstan-strict-rules": "2.1.3",
-        "phpunit/phpunit": "^11.5.58",
+        "phpunit/phpunit": "^11.5.58 || ^12.5.50",
         "rector/rector": "2.9.7",
         "symplify/easy-coding-standard": "^13.3.27"
     },
