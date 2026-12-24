@@ -134,4 +134,25 @@ final class HitTest extends TestCase
         self::assertSame('/kapely/žluťoučký-kůň/%3Cb%3E', $hit->path);
         self::assertSame("o'reilly 2026", $hit->campaign);
     }
+
+    /**
+     * A spool file that was damaged or changed: a database would refuse the row, and the rollup
+     * would stop at it for ever.
+     */
+    public function testRowsThatNoDatabaseAcceptsAreNoHits(): void
+    {
+        $row = (new Hit('2026-11-13', 10, Hit::KIND_PAGEVIEW, '/program'))->toRow();
+        self::assertNotNull(Hit::fromRow($row));
+
+        foreach ([
+            'day' => ['2026-99-99', '0000-00-00', '2026-02-30', "2026-11-13\n"],
+            'path' => ["/program\n"],
+            'source' => ["google\n"],
+            'device' => ["desktop\n"],
+        ] as $column => $values) {
+            foreach ($values as $value) {
+                self::assertNull(Hit::fromRow([$column => $value] + $row), $column . ' ' . json_encode($value));
+            }
+        }
+    }
 }

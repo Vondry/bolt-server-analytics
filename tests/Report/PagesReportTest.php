@@ -333,4 +333,21 @@ final class PagesReportTest extends TestCase
     {
         return array_map(static fn (array $row): array => [$row['key'], $row['title'], $row['views']], $report['rows']);
     }
+
+    /**
+     * With `route_templates`, views of `/product/104532` are stored as `/product/:id`: the page is
+     * viewed, it is just not told apart.
+     */
+    public function testPagesWithAnIdAsSlugAreNotCalledUnviewed(): void
+    {
+        $this->pipeline->pages('2026-11-10', '/product/:id', 50);
+        $report = $this->pipeline->pagesReport(new FakePageCatalog(pages: [
+            '/product/104532' => 'Guitar',
+            '/about' => 'About',
+        ]));
+
+        $rows = static fn (bool $routeTemplates): array => array_column($report->report('pageviews', '2026-11-07', '2026-11-13', 'least', routeTemplates: $routeTemplates)['rows'], 'views', 'key');
+        self::assertSame(['/about' => 0, '/product/:id' => 50], $rows(true));
+        self::assertSame(['/about' => 0, '/product/104532' => 0, '/product/:id' => 50], $rows(false));
+    }
 }

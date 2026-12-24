@@ -6,6 +6,7 @@ namespace TomVondracek\RequestAnalytics\Report;
 
 use TomVondracek\RequestAnalytics\Query\DayRange;
 use TomVondracek\RequestAnalytics\Query\SourcesQuery;
+use TomVondracek\RequestAnalytics\Query\TopRows;
 
 /**
  * Where the visits of a range of days came from: channels and sources,
@@ -22,7 +23,7 @@ use TomVondracek\RequestAnalytics\Query\SourcesQuery;
  */
 final readonly class SourcesReport
 {
-    public const OTHER = '(other)';
+    public const OTHER = TopRows::OTHER;
     public const PER_PAGE = 20;
     private const LANDING_PAGES = 3;
     private const MAX_CAMPAIGNS = 50;
@@ -66,7 +67,8 @@ final readonly class SourcesReport
                 'channel' => $row['channel'],
                 'source' => $row['source'],
                 'visits' => 0,
-                'previous' => $previous instanceof DayRange ? $sourcesBefore[$key] ?? 0 : null,
+                // Seen too seldom then to be told apart: new.
+                'previous' => $previous instanceof DayRange ? (($sourcesBefore[$key] ?? 0) >= $threshold ? $sourcesBefore[$key] ?? 0 : 0) : null,
                 'paths' => [],
             ];
             $sources[$key]['visits'] += $row['visits'];
@@ -74,7 +76,7 @@ final readonly class SourcesReport
         }
 
         $rows = [];
-        foreach (self::foldSources($sources, $threshold) as $source) {
+        foreach (self::foldSources($sources, $previous instanceof DayRange ? $channelsBefore : null, $threshold) as $source) {
             $rows[] = [
                 'channel' => $source['channel'],
                 'source' => $source['source'],
@@ -127,32 +129,43 @@ final readonly class SourcesReport
         $days = $range->days();
         $index = array_flip($days);
 
-        /** @var array<string, array{campaign: string, visits: int, first: string, last: string, series: list<int>, origins: array<string, int>, paths: array<string, int>}> $campaigns */
+        $top = $this->query->topCampaigns($range, self::MAX_CAMPAIGNS);
+        $names = array_map(strval(...), array_keys($top));
+
         $campaigns = [];
-        foreach ($this->query->campaigns($range) as $row) {
-            $name = $row['campaign'];
-            $campaign = $campaigns[$name] ?? [
-                'campaign' => $name,
-                'visits' => 0,
-                'first' => $row['day'],
-                'last' => $row['day'],
+        foreach ($top as $name => $visits) {
+            $campaigns[$name] = [
+                'campaign' => (string) $name,
+                'visits' => $visits,
+                'first' => $range->to,
+                'last' => $range->from,
                 'series' => array_fill(0, count($days), 0),
                 'origins' => [],
                 'paths' => [],
             ];
-            $campaign['visits'] += $row['visits'];
-            $campaign['first'] = min($campaign['first'], $row['day']);
-            $campaign['last'] = max($campaign['last'], $row['day']);
-            if (isset($index[$row['day']])) {
-                $campaign['series'][$index[$row['day']]] += $row['visits'];
-            }
-            $origin = $row['channel'] . "\0" . $row['source'];
-            $campaign['origins'][$origin] = ($campaign['origins'][$origin] ?? 0) + $row['visits'];
-            $campaign['paths'][$row['path']] = ($campaign['paths'][$row['path']] ?? 0) + $row['visits'];
-            $campaigns[$name] = $campaign;
         }
 
-        usort($campaigns, static fn (array $a, array $b): int => [$b['visits'], $a['campaign']] <=> [$a['visits'], $b['campaign']]);
+        foreach ($this->query->campaignDays($range, $names) as $row) {
+            $name = $row['campaign'];
+            if (! isset($campaigns[$name], $index[$row['day']])) {
+                continue;
+            }
+
+            $campaigns[$name]['series'][$index[$row['day']]] += $row['visits'];
+            $campaigns[$name]['first'] = min($campaigns[$name]['first'], $row['day']);
+            $campaigns[$name]['last'] = max($campaigns[$name]['last'], $row['day']);
+        }
+
+        foreach ($this->query->campaignOrigins($range, $names) as $row) {
+            $name = $row['campaign'];
+            if (! isset($campaigns[$name])) {
+                continue;
+            }
+
+            $origin = $row['channel'] . "\0" . $row['source'];
+            $campaigns[$name]['origins'][$origin] = ($campaigns[$name]['origins'][$origin] ?? 0) + $row['visits'];
+            $campaigns[$name]['paths'][$row['path']] = ($campaigns[$name]['paths'][$row['path']] ?? 0) + $row['visits'];
+        }
 
         return [
             'from' => $range->from,
@@ -164,9 +177,9 @@ final readonly class SourcesReport
                 'first' => $campaign['first'],
                 'last' => $campaign['last'],
                 'series' => array_values($campaign['series']),
-                'origins' => self::origins($campaign['origins'], $threshold),
+                'origins' => self::origins($campaign['origins'], $campaign['visits'], $threshold),
                 'landing' => $this->landing($campaign['paths'], $threshold),
-            ], array_slice($campaigns, 0, self::MAX_CAMPAIGNS)),
+            ], array_values($campaigns)),
         ];
     }
 
@@ -214,44 +227,51 @@ final readonly class SourcesReport
             'rows' => array_map(fn (array $alias): array => [
                 'via' => (string) $alias['via'],
                 'visits' => $alias['visits'],
-                'origins' => self::origins($alias['origins'], $threshold),
+                'origins' => self::origins($alias['origins'], $alias['visits'], $threshold),
                 'landing' => $this->landing($alias['paths'], $threshold),
             ], $aliases),
         ];
     }
 
     /**
-     * Sources of a channel below the threshold become its "other" source.
+     * Sources of a channel below the threshold become its "other" source, with
+     * what the query and the daily cap summed up already.
      *
      * @param array<string, array{channel: string, source: string, visits: int, previous: ?int, paths: array<string, int>}> $sources
+     * @param array<string, int>|null $channelsBefore visits of each channel in the period compared with
      *
      * @return list<array{channel: string, source: string, visits: int, previous: ?int, paths: array<string, int>}>
      */
-    private static function foldSources(array $sources, int $threshold): array
+    private static function foldSources(array $sources, ?array $channelsBefore, int $threshold): array
     {
         $kept = [];
+        $keptBefore = [];
         $other = [];
         foreach ($sources as $source) {
-            if ($source['visits'] >= $threshold || $source['source'] === '') {
+            $channel = $source['channel'];
+            if ($source['source'] !== self::OTHER && ($source['visits'] >= $threshold || $source['source'] === '')) {
                 $kept[] = $source;
+                $keptBefore[$channel] = ($keptBefore[$channel] ?? 0) + ($source['previous'] ?? 0);
 
                 continue;
             }
 
-            $channel = $source['channel'];
             $other[$channel] ??= [
                 'channel' => $channel,
                 'source' => self::OTHER,
                 'visits' => 0,
-                'previous' => $source['previous'] === null ? null : 0,
+                'previous' => null,
                 'paths' => [],
             ];
             $other[$channel]['visits'] += $source['visits'];
-            if ($source['previous'] !== null && $other[$channel]['previous'] !== null) {
-                $other[$channel]['previous'] += $source['previous'];
-            }
             foreach ($source['paths'] as $path => $visits) {
                 $other[$channel]['paths'][$path] = ($other[$channel]['paths'][$path] ?? 0) + $visits;
+            }
+        }
+
+        if ($channelsBefore !== null) {
+            foreach ($other as $channel => $source) {
+                $other[$channel]['previous'] = max(0, ($channelsBefore[$channel] ?? 0) - ($keptBefore[$channel] ?? 0));
             }
         }
 
@@ -262,22 +282,22 @@ final readonly class SourcesReport
      * Channel and source of the visits, largest first; small ones as "other".
      *
      * @param array<string, int> $origins "channel\0source" => visits
+     * @param int $total all visits, also those not among $origins
      *
      * @return list<Origin>
      */
-    private static function origins(array $origins, int $threshold): array
+    private static function origins(array $origins, int $total, int $threshold): array
     {
         arsort($origins);
         $list = [];
-        $other = 0;
+        $other = $total;
         foreach ($origins as $key => $visits) {
             [$channel, $source] = explode("\0", (string) $key, 2);
-            if ($visits < $threshold && $source !== '') {
-                $other += $visits;
-
+            if ($channel === self::OTHER || $source === self::OTHER || ($visits < $threshold && $source !== '')) {
                 continue;
             }
 
+            $other -= $visits;
             $list[] = [
                 'channel' => $channel,
                 'source' => $source,
@@ -312,6 +332,11 @@ final readonly class SourcesReport
         // The languages of a page are one page, like in the pages report.
         $pages = [];
         foreach ($paths as $path => $visits) {
+            // Visits of "other" rows, whose pages are not known any more.
+            if ($path === '') {
+                continue;
+            }
+
             [$key] = PagesReport::split((string) $path, $prefixes, $default);
             $pages[$key] = ($pages[$key] ?? 0) + $visits;
         }

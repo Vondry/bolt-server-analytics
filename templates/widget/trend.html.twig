@@ -145,19 +145,12 @@
         draw();
     }
 
-    function json(response) {
-        return response.json().then(function (body) {
-            if (!response.ok) { throw new Error(body && body.message ? body.message : ''); }
-            return body;
-        });
-    }
-
     function load() {
         var current = ++request;
         var params = new URLSearchParams({ range: '30d', interval: 'day', metric: config.metric, compare: 'previous' });
 
         return window.raLoading(root, window.raFetch(config.trendUrl + '?' + params)
-            .then(json)
+            .then(window.raJson)
             .then(function (body) {
                 if (current !== request) { return; }
                 data = body;
@@ -174,7 +167,7 @@
     // time, and redraw when that changed the numbers.
     function rollup(rounds) {
         window.raFetch(config.rollupUrl, { method: 'POST' })
-            .then(json)
+            .then(window.raJson)
             .then(function (result) {
                 if (result.processed > 0 || (data && data.pending !== result.pending)) { load(); }
                 if (!result.busy && result.pending > 0 && rounds > 1) { rollup(rounds - 1); }

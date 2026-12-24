@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Tests\Aggregation;
 
+use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use TomVondracek\RequestAnalytics\Tests\Support\Pipeline;
@@ -26,10 +27,10 @@ final class DailyCapTest extends TestCase
     }
 
     /**
-     * A flood of made-up missing pages: of a day with more rows than the cap,
-     * the values seen fewer than k times go.
+     * A flood of made-up missing pages: of a day with more rows than the cap, the values with the
+     * most requests stay, and the others are one row.
      */
-    public function testDayWithTooManyRowsKeepsWhatReachesTheThreshold(): void
+    public function testDayWithTooManyRowsKeepsTheLargest(): void
     {
         $this->pipeline->notFound('2026-11-12', '/wp-login.php', 40);
         $this->pipeline->notFound('2026-11-12', '/old-program', 5, '/kapely');
@@ -37,26 +38,27 @@ final class DailyCapTest extends TestCase
             $this->pipeline->notFound('2026-11-12', '/random-' . $index, 4);
         }
 
-        $deleted = $this->pipeline->dailyCap(3)
-            ->apply('2026-11-13', 5);
+        $folded = $this->pipeline->dailyCap(3)
+            ->apply('2026-11-13');
 
-        self::assertSame(5, $deleted);
-        self::assertSame(['/old-program', '/wp-login.php'], $this->paths());
+        self::assertSame(4, $folded, 'five rows became one');
+        self::assertSame(['(other)', '/old-program', '/wp-login.php'], $this->paths());
     }
 
     /**
-     * However many made-up values arrive, and however often each, a value
-     * that reaches k stays: a flood never pushes the site's values out.
+     * Values that arrive more often than the site's own do push them out of the list, but not out
+     * of the totals.
      */
-    public function testFloodNeverPushesOutValuesThatReachTheThreshold(): void
+    public function testAHeavyFloodCostsNamesNotCounts(): void
     {
         $this->pipeline->notFound('2026-11-12', '/real', 5);
         for ($index = 1; $index <= 10; ++$index) {
             $this->pipeline->notFound('2026-11-12', '/flood-' . $index, 50);
         }
 
-        self::assertSame(0, $this->pipeline->dailyCap(3)->apply('2026-11-13', 5));
-        self::assertContains('/real', $this->paths());
+        self::assertSame(10, $this->pipeline->dailyCap(3)->apply('2026-11-13'));
+        self::assertSame(['(other)'], $this->paths());
+        self::assertSame(505, $this->pipeline->contentGapsReport()->brokenLinks('2026-11-12', '2026-11-12', 5)['requests']);
     }
 
     public function testDayWithinTheCapIsLeftAlone(): void
@@ -65,7 +67,7 @@ final class DailyCapTest extends TestCase
         $this->pipeline->notFound('2026-11-12', '/b', 1);
         $this->pipeline->notFound('2026-11-12', '/c', 1);
 
-        self::assertSame(0, $this->pipeline->dailyCap(3)->apply('2026-11-13', 5));
+        self::assertSame(0, $this->pipeline->dailyCap(3)->apply('2026-11-13'));
         self::assertSame(['/a', '/b', '/c'], $this->paths());
     }
 
@@ -80,22 +82,8 @@ final class DailyCapTest extends TestCase
             }
         }
 
-        self::assertSame(0, $this->pipeline->dailyCap(3)->apply('2026-11-13', 5));
+        self::assertSame(0, $this->pipeline->dailyCap(3)->apply('2026-11-13'));
         self::assertCount(10, $this->paths());
-    }
-
-    /**
-     * With k = 1 a flood of values sent once still goes.
-     */
-    public function testValuesSentOnceGoAlsoWithoutAThreshold(): void
-    {
-        for ($index = 1; $index <= 5; ++$index) {
-            $this->pipeline->notFound('2026-11-12', '/random-' . $index, 1);
-        }
-        $this->pipeline->notFound('2026-11-12', '/twice', 2);
-
-        self::assertSame(5, $this->pipeline->dailyCap(3)->apply('2026-11-13', 1));
-        self::assertSame(['/twice'], $this->paths());
     }
 
     public function testEachTableIsCappedOnItsOwn(): void
@@ -105,8 +93,8 @@ final class DailyCapTest extends TestCase
         }
         $this->pipeline->notFound('2026-11-12', '/a', 1);
 
-        self::assertSame(3, $this->pipeline->dailyCap(2)->apply('2026-11-13', 4));
-        self::assertSame(['term 4', 'term 5'], array_column($this->pipeline->database->rows($this->pipeline->database->tables->search(), 'term'), 'term'));
+        self::assertSame(3, $this->pipeline->dailyCap(2)->apply('2026-11-13'));
+        self::assertSame(['(other)', 'term 5'], array_column($this->pipeline->database->rows($this->pipeline->database->tables->search(), 'term'), 'term'));
         self::assertSame(['/a'], $this->paths());
     }
 
@@ -119,5 +107,60 @@ final class DailyCapTest extends TestCase
         sort($paths);
 
         return $paths;
+    }
+
+    /**
+     * A flood must not cost the site its own small numbers: 3 visits a day are below the
+     * threshold on every day, but 87 in the period.
+     */
+    public function testValuesThatComeBackEveryDaySurviveAFlood(): void
+    {
+        $days = [];
+        for ($index = 0; $index < 29; ++$index) {
+            $day = (new DateTimeImmutable('2026-10-15'))->modify(sprintf('+%d days', $index))->format('Y-m-d');
+            $flooded = $index % 7 === 0;
+            $this->pipeline->sources($day, '/program', 3, 'referral', 'partner.example');
+            for ($made = 1; $flooded && $made <= 50; ++$made) {
+                $this->pipeline->sources($day, '/', 1, 'campaign', 'x', 'made up ' . $day . ' ' . $made);
+            }
+            $days[$day] = [3 + ($flooded ? 50 : 0), 3 + ($flooded ? 50 : 0)];
+        }
+        $this->pipeline->daily($days);
+
+        $this->pipeline->dailyCap(20)
+            ->apply('2026-11-13');
+
+        $report = $this->pipeline->sourcesReport()
+            ->sources('2026-10-15', '2026-11-12', 5);
+        $visits = array_column($report['rows'], 'visits', 'source');
+        self::assertSame(87, $visits['partner.example'] ?? null);
+        self::assertSame(array_sum(array_column($days, 0)), $report['visits'], 'Nothing is lost from the total.');
+        $rows = $this->pipeline->database->connection->fetchFirstColumn(sprintf('SELECT COUNT(*) FROM %s GROUP BY day', $this->pipeline->database->tables->sources()));
+        self::assertLessThanOrEqual(20, max(0, ...array_map(static fn (mixed $count): int => is_numeric($count) ? (int) $count : 0, $rows)));
+    }
+
+    /**
+     * Every table keeps its totals, and a second run changes nothing.
+     */
+    public function testWhatIsRemovedIsCountedAsOther(): void
+    {
+        for ($index = 1; $index <= 30; ++$index) {
+            $this->pipeline->notFound('2026-11-12', '/random-' . $index, 2, '/made-up');
+            $this->pipeline->search('2026-11-12', 'random ' . $index, 1);
+            $this->pipeline->transitions('2026-11-12', '/random-' . $index, '/program', 1);
+            $this->pipeline->pages('2026-11-12', '/random-' . $index, 1, entry: $index % 2 === 0);
+        }
+        $this->pipeline->notFound('2026-11-12', '/real', 9, 'google.com');
+        $tables = $this->pipeline->database->tables;
+        $sum = fn (string $table): mixed => $this->pipeline->database->connection->fetchOne(sprintf('SELECT SUM(hits) FROM %s', $table));
+        $before = array_map($sum, [$tables->notFound(), $tables->search(), $tables->transitions(), $tables->pages()]);
+
+        for ($run = 0; $run < 2; ++$run) {
+            $this->pipeline->dailyCap(10)
+                ->apply('2026-11-13');
+
+            self::assertEquals($before, array_map($sum, [$tables->notFound(), $tables->search(), $tables->transitions(), $tables->pages()]));
+            self::assertSame(['(other)', '/real'], $this->paths());
+        }
     }
 }

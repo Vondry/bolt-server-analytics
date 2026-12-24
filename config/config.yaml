@@ -2,8 +2,9 @@
 #
 # Copied to config/extensions/tomvondracek-requestanalytics.yaml by
 # `bin/console extensions:configure --with-config`; edit it there. Without that
-# file these defaults apply. An unknown key or a value of the wrong type is an
-# error; a missing or empty value means the default.
+# file these defaults apply. A value of the wrong type is an error and pauses the
+# collection. An unknown key is reported on the dashboard card and ignored: check
+# the card after a change. A missing or empty value means the default.
 
 # Master switch. `false` collects nothing and hides the dashboard widget.
 enabled: true

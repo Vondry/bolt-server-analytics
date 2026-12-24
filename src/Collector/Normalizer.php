@@ -47,6 +47,19 @@ final class Normalizer
     private const JWT_SEGMENT = '~^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$~';
 
     /**
+     * A token of lowercase letters and digits: 20+ characters without a
+     * separator, with 4+ digits. No slug: those have hyphens.
+     */
+    private const LOWERCASE_TOKEN_SEGMENT = '~^(?=(?:[^0-9]*[0-9]){4})(?=[^a-z]*[a-z])[a-z0-9]{20,}$~Di';
+
+    /**
+     * A phone number as a whole segment: 9+ digits with a plus or single
+     * separators. Without either it is an id. Not what begins with a date
+     * (`2026-11-13-1530`).
+     */
+    private const PHONE_SEGMENT = '~^(?!(?:19|20)\d{2}-\d{2}-\d{2}(?:\D|$))(?:\+\d(?:[\s().-]?\d){8,}|(?=\d+[\s().-])\d(?:[\s().-]?\d){8,})$~D';
+
+    /**
      * E-mail addresses are removed from paths and search terms alike.
      */
     private const EMAIL = '/[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+/u';
@@ -74,7 +87,7 @@ final class Normalizer
      * Values of the classifier's own lists (device, browser, OS, bot, channel,
      * language) and the markers of the extension.
      */
-    private const TOKEN = '/^[a-z0-9_ .()-]*$/';
+    private const TOKEN = '/^[a-z0-9_ .()-]*$/D';
 
     private const PATH_LENGTH = 255;
     private const TERM_LENGTH = 64;
@@ -83,7 +96,7 @@ final class Normalizer
     /**
      * Decoded path without query and fragment, backslashes read as slashes,
      * duplicate slashes collapsed, no trailing slash (except `/`), e-mail
-     * addresses redacted, characters outside the whitelist percent-encoded, at
+     * addresses and phone numbers redacted, characters outside the whitelist percent-encoded, at
      * most 255 characters.
      *
      * @param bool $routeTemplates replace id and token segments with `:id` (`/product/12345` is `/product/:id`)
@@ -101,13 +114,12 @@ final class Normalizer
             $path = preg_replace(self::EMAIL, self::REDACTED, $path) ?? self::REDACTED;
         }
 
-        if ($routeTemplates && preg_match('~\d~', $path) === 1) {
+        if (preg_match('~\d~', $path) === 1) {
             $segments = explode('/', $path);
             foreach ($segments as $index => $segment) {
-                if (preg_match(self::ID_SEGMENT, $segment) === 1
-                    || preg_match(self::TOKEN_SEGMENT, $segment) === 1
-                    || preg_match(self::JWT_SEGMENT, $segment) === 1
-                ) {
+                if (preg_match(self::PHONE_SEGMENT, $segment) === 1) {
+                    $segments[$index] = self::REDACTED;
+                } elseif ($routeTemplates && self::isId($segment)) {
                     $segments[$index] = self::ID;
                 }
             }
@@ -216,7 +228,7 @@ final class Normalizer
      */
     public static function isPath(string $value): bool
     {
-        return $value === '' || preg_match('#^/(?!/)[' . self::PATH_CHARACTERS . ']*$#u', $value) === 1;
+        return $value === '' || preg_match('#^/(?!/)[' . self::PATH_CHARACTERS . ']*$#uD', $value) === 1;
     }
 
     /**
@@ -224,7 +236,7 @@ final class Normalizer
      */
     public static function isLabel(string $value): bool
     {
-        return preg_match('#^[' . self::LABEL_CHARACTERS . ']*$#u', $value) === 1 && preg_match('/\p{M}{3}/u', $value) !== 1;
+        return preg_match('#^[' . self::LABEL_CHARACTERS . ']*$#uD', $value) === 1 && preg_match('/\p{M}{3}/u', $value) !== 1;
     }
 
     /**
@@ -233,6 +245,14 @@ final class Normalizer
     public static function isToken(string $value): bool
     {
         return preg_match(self::TOKEN, $value) === 1;
+    }
+
+    private static function isId(string $segment): bool
+    {
+        return array_any(
+            [self::ID_SEGMENT, self::TOKEN_SEGMENT, self::LOWERCASE_TOKEN_SEGMENT, self::JWT_SEGMENT],
+            static fn (string $pattern): bool => preg_match($pattern, $segment) === 1
+        );
     }
 
     /**

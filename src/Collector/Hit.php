@@ -129,7 +129,7 @@ final readonly class Hit
         $hour = $row['hour'] ?? null;
         $kind = $row['kind'] ?? null;
 
-        if (! is_string($day) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) !== 1
+        if (! is_string($day) || ! self::isDay($day)
             || ! is_int($hour) || $hour < 0 || $hour > 23
             || ! in_array($kind, self::KINDS, true)
             || ! is_bool($row['is_entry'] ?? null) || ! is_bool($row['is_reload'] ?? null)
@@ -165,11 +165,20 @@ final readonly class Hit
     }
 
     /**
+     * A day of the calendar: PostgreSQL, and MySQL in strict mode, refuse another one.
+     */
+    private static function isDay(string $day): bool
+    {
+        return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $day, $match) === 1
+            && checkdate((int) $match[2], (int) $match[3], (int) $match[1]);
+    }
+
+    /**
      * What is wrong with a hit; null when nothing is.
      */
     private static function problem(self $hit): ?string
     {
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $hit->day) !== 1 || $hit->hour < 0 || $hit->hour > 23 || ! in_array($hit->kind, self::KINDS, true)) {
+        if (! self::isDay($hit->day) || $hit->hour < 0 || $hit->hour > 23 || ! in_array($hit->kind, self::KINDS, true)) {
             return 'an invalid day, hour or kind';
         }
 

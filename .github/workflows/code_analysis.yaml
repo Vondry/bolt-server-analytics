@@ -113,7 +113,7 @@ jobs:
       # The inline <script> blocks of the templates, which no PHP tool reads.
       # Node is on the runner.
       - name: Syntax of the template scripts
-        run: node .github/scripts/check-template-scripts.mjs
+        run: node .github/scripts/check-template-scripts.mjs && node --test tests/js/*.test.mjs
 
       # The workflows themselves (expressions, matrix, shell scripts).
       - name: Lint the workflows

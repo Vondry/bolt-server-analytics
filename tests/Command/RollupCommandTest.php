@@ -31,7 +31,7 @@ final class RollupCommandTest extends TestCase
 
     public function testName(): void
     {
-        self::assertSame('request-analytics:rollup', (new RollupCommand($this->pipeline->rollupService(), $this->pipeline->analyticsDatabase()))->getName());
+        self::assertSame('request-analytics:rollup', (new RollupCommand($this->pipeline->rollupService(), $this->pipeline->analyticsDatabase(), $this->pipeline->insightsReport()))->getName());
     }
 
     public function testAggregatesEverythingWhateverTheDashboardBudget(): void
@@ -84,6 +84,6 @@ final class RollupCommandTest extends TestCase
 
     private function tester(): CommandTester
     {
-        return new CommandTester(new RollupCommand($this->pipeline->rollupService(), $this->pipeline->analyticsDatabase()));
+        return new CommandTester(new RollupCommand($this->pipeline->rollupService(), $this->pipeline->analyticsDatabase(), $this->pipeline->insightsReport()));
     }
 }

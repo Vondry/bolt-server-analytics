@@ -161,6 +161,8 @@
 
 # API
 'The CSRF token is not valid. Reload the page.': 'Το διακριτικό CSRF δεν είναι έγκυρο. Ανανεώστε τη σελίδα.'
+'Your session has expired. Reload the page.': 'Η συνεδρία σας έληξε. Φορτώστε ξανά τη σελίδα.'
+'Details since %date%; of the days before, only the totals are kept.': 'Λεπτομέρειες από %date%· για τις προηγούμενες ημέρες διατηρούνται μόνο τα σύνολα.'
 'The Request Analytics tables are missing. Run %commands%.': 'Λείπουν οι πίνακες του Request Analytics. Εκτελέστε %commands%.'
 'Request Analytics failed; see the log for details.': 'Το Request Analytics απέτυχε· δείτε το αρχείο καταγραφής για λεπτομέρειες.'
 'Change of the share against the period compared with; the tick on a bar is the share then.': 'Μεταβολή του μεριδίου σε σχέση με την περίοδο σύγκρισης· η ένδειξη στη μπάρα είναι το τότε μερίδιο.'

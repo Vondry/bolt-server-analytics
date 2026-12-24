@@ -64,9 +64,11 @@ final readonly class DebugDump
     private const OPT_OUT_HEADERS = ['Sec-GPC', 'DNT'];
 
     /**
-     * Words of a parameter name (split at `_`, `-`, `.`, `[`, `]`) that make its value a secret.
+     * Parameters whose value is written, besides those of the config
+     * (`search_params`, `aliases.param`): the ones the extension reads. Of any
+     * other only the name, so no list of secret names has to be complete.
      */
-    private const SECRET_WORDS = ['token', 'password', 'passwd', 'pass', 'pwd', 'secret', 'key', 'apikey', 'auth', 'authorization', 'signature', 'sig', 'session', 'sid', 'phpsessid', 'csrf', 'code', 'otp', 'nonce', 'ticket', 'hash'];
+    private const READABLE = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id'];
 
     /**
      * Path segments that are tokens rather than names: random strings of
@@ -115,14 +117,16 @@ final readonly class DebugDump
      */
     public function dump(Request $request, Response $response, ?Hit $hit, ClassificationTrace $trace, bool $collected): void
     {
+        $config = $this->configLoader->load();
+        $readable = [...$config->searchParams, $config->aliasParam];
         $record = [
             'at' => $this->siteTime->now()->format(DATE_ATOM),
             'method' => $request->getMethod(),
             // As the client sent it (getUri() sorts and re-encodes the query).
-            'url' => self::url($request->getSchemeAndHttpHost() . ($trace->optOut ? $request->getBaseUrl() . $request->getPathInfo() : $request->getRequestUri())),
+            'url' => self::url($request->getSchemeAndHttpHost() . ($trace->optOut ? $request->getBaseUrl() . $request->getPathInfo() : $request->getRequestUri()), $readable),
             'status' => $response->getStatusCode(),
             'zone' => RequestZone::getFromRequest($request),
-            'headers' => $this->headers($request, $trace->optOut),
+            'headers' => self::headers($request, $trace->optOut, $readable),
             'result' => $hit instanceof Hit ? $hit->kind : 'skipped',
             'collected' => $collected,
             'reason' => $trace->skipped,
@@ -198,15 +202,17 @@ final readonly class DebugDump
     }
 
     /**
+     * @param list<string> $readable
+     *
      * @return array<string, string>
      */
-    private function headers(Request $request, bool $optOut): array
+    private static function headers(Request $request, bool $optOut, array $readable): array
     {
         $headers = [];
         foreach ($optOut ? self::OPT_OUT_HEADERS : self::HEADERS as $name) {
             $value = $request->headers->get($name);
             if ($value !== null) {
-                $headers[$name] = $name === 'Referer' ? self::url($value) : mb_substr($value, 0, self::HEADER_LENGTH);
+                $headers[$name] = $name === 'Referer' ? self::url($value, $readable) : mb_substr($value, 0, self::HEADER_LENGTH);
             }
         }
 
@@ -222,12 +228,15 @@ final readonly class DebugDump
     }
 
     /**
-     * The URL without its secrets: secret parameters, token-like path
-     * segments and e-mail addresses masked; no fragment.
+     * The URL without its secrets: only the values of parameters that are
+     * known, and token-like path segments and e-mail addresses masked; no
+     * fragment.
+     *
+     * @param list<string> $readable parameters whose value may be written, besides READABLE
      *
      * @internal public for the tests
      */
-    public static function url(string $url): string
+    public static function url(string $url, array $readable = []): string
     {
         $parts = parse_url($url);
         if (! is_array($parts)) {
@@ -238,8 +247,7 @@ final readonly class DebugDump
 
         $segments = explode('/', $parts['path'] ?? '');
         foreach ($segments as $index => $segment) {
-            $decoded = rawurldecode($segment);
-            if (array_any(self::SECRET_SEGMENTS, static fn (string $pattern): bool => preg_match($pattern, $decoded) === 1)) {
+            if (self::isToken($segment)) {
                 $segments[$index] = self::MASK;
             }
         }
@@ -252,9 +260,12 @@ final readonly class DebugDump
                 $separator = mb_strpos($pair, '=');
                 $name = $separator === false ? $pair : mb_substr($pair, 0, $separator);
                 $value = $separator === false ? null : mb_substr($pair, $separator + 1);
-                $pairs[] = self::isSecretName(rawurldecode($name))
-                    ? $name . '=' . self::MASK
-                    : $name . ($value === null ? '' : '=' . self::withoutEmails($value));
+                $isReadable = in_array(rawurldecode($name), [...self::READABLE, ...$readable], true);
+                $pairs[] = (self::isToken($name) ? self::MASK : self::withoutEmails($name)) . match (true) {
+                    $value === null => '',
+                    ! $isReadable || self::isToken($value) => '=' . self::MASK,
+                    default => '=' . self::withoutEmails($value),
+                };
             }
 
             $result .= '?' . implode('&', $pairs);
@@ -263,11 +274,11 @@ final readonly class DebugDump
         return mb_substr($result, 0, self::URL_LENGTH);
     }
 
-    private static function isSecretName(string $name): bool
+    private static function isToken(string $value): bool
     {
-        $words = preg_split('/[_\-.\[\]]+/', mb_strtolower($name), -1, PREG_SPLIT_NO_EMPTY);
+        $decoded = rawurldecode($value);
 
-        return array_any($words === false ? [] : $words, static fn (string $word): bool => in_array($word, self::SECRET_WORDS, true));
+        return array_any(self::SECRET_SEGMENTS, static fn (string $pattern): bool => preg_match($pattern, $decoded) === 1);
     }
 
     /**

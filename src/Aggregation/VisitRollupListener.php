@@ -15,6 +15,7 @@ use TomVondracek\RequestAnalytics\Collector\CollectListener;
 use TomVondracek\RequestAnalytics\Config\ConfigLoader;
 use TomVondracek\RequestAnalytics\Diagnostics\FailureReporter;
 use TomVondracek\RequestAnalytics\Diagnostics\Throttle;
+use TomVondracek\RequestAnalytics\Insight\InsightsReport;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 
 /**
@@ -49,6 +50,7 @@ final readonly class VisitRollupListener
     /**
      * @param Closure(): RollupService $rollupService
      * @param Closure(): AnalyticsDatabase $database
+     * @param Closure(): InsightsReport $insightsReport
      * @param bool|null $responseSent whether the response is out before `kernel.terminate`; null = as the SAPI says
      */
     public function __construct(
@@ -59,6 +61,8 @@ final readonly class VisitRollupListener
         private Closure $rollupService,
         #[AutowireServiceClosure(AnalyticsDatabase::class)]
         private Closure $database,
+        #[AutowireServiceClosure(InsightsReport::class)]
+        private Closure $insightsReport,
         #[Autowire(param: 'kernel.environment')]
         private string $environment = 'prod',
         #[Autowire(param: 'kernel.debug')]
@@ -83,6 +87,7 @@ final readonly class VisitRollupListener
 
             $rollupService = ($this->rollupService)();
             ($this->database)()->withSchema(static fn (): RollupResult => $rollupService->rollup());
+            ($this->insightsReport)()->refresh($event->getRequest()->getHost());
         } catch (Throwable $exception) {
             $this->failures->report('rollup on a visit', $exception);
         }

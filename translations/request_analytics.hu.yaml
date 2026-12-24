@@ -161,6 +161,8 @@
 
 # API
 'The CSRF token is not valid. Reload the page.': 'A CSRF-token érvénytelen. Töltse újra az oldalt.'
+'Your session has expired. Reload the page.': 'A munkameneted lejárt. Töltsd újra az oldalt.'
+'Details since %date%; of the days before, only the totals are kept.': 'Részletek ettől a naptól: %date%; a korábbi napokból csak az összesítések maradnak meg.'
 'The Request Analytics tables are missing. Run %commands%.': 'Hiányoznak a Request Analytics táblái. Futtassa: %commands%.'
 'Request Analytics failed; see the log for details.': 'A Request Analytics hibát jelzett; a részleteket a naplóban találja.'
 'Change of the share against the period compared with; the tick on a bar is the share then.': 'A részesedés változása az összehasonlított időszakhoz képest; a sávon lévő jel az akkori részesedés.'

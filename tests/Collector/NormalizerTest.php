@@ -204,4 +204,33 @@ final class NormalizerTest extends TestCase
         self::assertTrue(Normalizer::isToken('(opt_out)'));
         self::assertFalse(Normalizer::isToken('Chrome<'));
     }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function personalSegments(): iterable
+    {
+        yield 'phone with a plus' => ['/kontakt/+420777123456', '/kontakt/(redacted)'];
+        yield 'phone with hyphens' => ['/callback/777-123-456', '/callback/(redacted)'];
+        yield 'phone with spaces' => ['/callback/777%20123%20456', '/callback/(redacted)'];
+        yield 'lowercase token' => ['/reset/9k3j2h4g5f6d7s8a9q0w1e2r3t', '/reset/:id'];
+        yield 'slug with a date' => ['/clanek/2026-11-13-novinky', '/clanek/2026-11-13-novinky'];
+        yield 'date and time' => ['/archiv/2026-11-13-1530', '/archiv/2026-11-13-1530'];
+        yield 'date' => ['/archiv/2026-11-13', '/archiv/2026-11-13'];
+        yield 'long slug' => ['/clanek/rozhovor-s-kapelou-roku-2026-cast-2', '/clanek/rozhovor-s-kapelou-roku-2026-cast-2'];
+        yield 'long word' => ['/slovnik/nejneobhospodarovavatelnejsimu', '/slovnik/nejneobhospodarovavatelnejsimu'];
+        yield 'id' => ['/callback/777123456', '/callback/:id'];
+    }
+
+    #[DataProvider('personalSegments')]
+    public function testPhoneNumbersAndTokensAreNotKeptInPaths(string $path, string $expected): void
+    {
+        self::assertSame($expected, Normalizer::path($path, true));
+    }
+
+    public function testPhoneNumbersGoAlsoWithoutRouteTemplates(): void
+    {
+        self::assertSame('/kontakt/(redacted)', Normalizer::path('/kontakt/+420777123456'));
+        self::assertSame('/product/123456789', Normalizer::path('/product/123456789'), 'A plain number is an id here.');
+    }
 }

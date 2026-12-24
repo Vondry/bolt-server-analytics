@@ -265,13 +265,6 @@
         $('[data-ra-erase-spinner]').hidden = !value;
     }
 
-    function json(response) {
-        return response.json().catch(function () { return {}; }).then(function (body) {
-            if (!response.ok) { throw new Error(body && body.message ? body.message : ''); }
-            return body;
-        });
-    }
-
     function open() {
         $('input[name="ra-erase-days"][value="1"]').checked = true;
         custom.value = '14';
@@ -305,7 +298,7 @@
         // What exactly goes, counted by the server for the same days.
         var current = ++request;
         window.raFetch(config.previewUrl + '?' + new URLSearchParams({ days: String(chosen) }))
-            .then(json)
+            .then(window.raJson)
             .then(function (body) {
                 if (current !== request) { return; }
                 if (chosen === 'all') {
@@ -335,7 +328,7 @@
         var headers = { Accept: 'application/json' };
         headers[config.csrfHeader] = root.dataset.token;
         fetch(config.eraseUrl, { method: 'POST', credentials: 'same-origin', headers: headers, body: new URLSearchParams({ days: String(chosen) }) })
-            .then(json)
+            .then(window.raJson)
             // Every card shows what is left; Bolt shows the message of the server.
             .then(function () { window.location.reload(); })
             .catch(function (failure) {

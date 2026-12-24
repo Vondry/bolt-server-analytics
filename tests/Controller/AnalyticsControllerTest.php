@@ -119,7 +119,7 @@ final class AnalyticsControllerTest extends TestCase
         self::assertSame('DENY', $response->headers->get('X-Frame-Options'), 'never in a frame of another site');
         self::assertSame("frame-ancestors 'none'", $response->headers->get('Content-Security-Policy'));
         self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
-        self::assertStringContainsString('<span id="ra-api" hidden data-header="X-CSRF-Token" data-token="token-for-request_analytics_api"></span>', $html, 'the token every request of its scripts sends');
+        self::assertStringContainsString('<span id="ra-api" hidden data-header="X-CSRF-Token" data-token="token-for-request_analytics_api" data-base=""', $html, 'the token every request of its scripts sends');
         self::assertStringContainsString('<title>Analytics</title>', $html);
         self::assertSame(1, preg_match('/id="ra-trend" data-config="([^"]+)"/', $html, $matches));
         self::assertSame([

@@ -161,6 +161,8 @@
 
 # API
 'The CSRF token is not valid. Reload the page.': 'El token CSRF no es válido. Recargue la página.'
+'Your session has expired. Reload the page.': 'Tu sesión ha caducado. Vuelve a cargar la página.'
+'Details since %date%; of the days before, only the totals are kept.': 'Detalles desde el %date%; de los días anteriores solo se conservan los totales.'
 'The Request Analytics tables are missing. Run %commands%.': 'Faltan las tablas de Request Analytics. Ejecute %commands%.'
 'Request Analytics failed; see the log for details.': 'Request Analytics ha fallado; consulte el registro para más detalles.'
 'Change of the share against the period compared with; the tick on a bar is the share then.': 'Cambio de la cuota respecto al periodo comparado; la marca en la barra es la cuota de entonces.'

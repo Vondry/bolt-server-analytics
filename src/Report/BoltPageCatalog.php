@@ -7,11 +7,11 @@ namespace TomVondracek\RequestAnalytics\Report;
 use Bolt\Configuration\Config;
 use Bolt\Configuration\Content\ContentType;
 use Bolt\Entity\Content;
-use Bolt\Repository\ContentRepository;
 use Bolt\Twig\ContentExtension;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\AsAlias;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Contracts\Cache\CacheInterface;
 use Symfony\Contracts\Cache\ItemInterface;
 use Throwable;
@@ -34,17 +34,17 @@ final readonly class BoltPageCatalog implements PageCatalogInterface
     private const CACHE_SECONDS = 600;
     private const CACHE_SECONDS_AFTER_FAILURE = 60;
     public const MAX_RECORDS = 5000;
-    private const BATCH = 500;
 
     /**
      * @param list<mixed> $locales `locales_array`: the codes Bolt accepts as `{_locale}` in a URL
      */
     public function __construct(
         private Config $config,
-        private ContentRepository $contentRepository,
+        private PublishedRecords $records,
         private ContentExtension $contentExtension,
         private CacheInterface $cache,
         private LoggerInterface $logger,
+        private UrlGeneratorInterface $urlGenerator,
         #[Autowire(param: 'kernel.default_locale')]
         private string $defaultLocale,
         #[Autowire(param: 'locales_array')]
@@ -113,19 +113,13 @@ final readonly class BoltPageCatalog implements PageCatalogInterface
                 $pages['/' . $slug] = is_string($name) && $name !== '' ? $name : $slug;
             }
 
-            for ($offset = 0; $remaining > 0; $offset += self::BATCH) {
-                $limit = min(self::BATCH, $remaining);
-                $records = $this->contentRepository->findBy(['contentType' => $slug, 'status' => 'published'], ['id' => 'DESC'], $limit, $offset);
-                $remaining -= count($records);
-                foreach ($records as $content) {
-                    if ($content instanceof Content) {
-                        $this->add($pages, $content);
-                    }
-                }
+            if ($remaining <= 0) {
+                continue;
+            }
 
-                if (count($records) < $limit) {
-                    break;
-                }
+            foreach ($this->records->of($slug, $remaining) as $content) {
+                --$remaining;
+                $this->add($pages, $content);
             }
         }
 
@@ -147,8 +141,23 @@ final readonly class BoltPageCatalog implements PageCatalogInterface
         $link = $this->contentExtension->getLink($content, false, $this->defaultLocale);
         $path = is_string($link) ? parse_url($link, PHP_URL_PATH) : null;
         if (is_string($path) && str_starts_with($path, '/')) {
+            $path = $this->withoutBase($path);
             $title = mb_trim(strip_tags($this->contentExtension->getTitle($content, $this->defaultLocale)));
             $pages[$path] = $title === '' ? $path : html_entity_decode($title, ENT_QUOTES | ENT_HTML5);
         }
+    }
+
+    /**
+     * The path as the collector stores it: without the directory of a site at
+     * `https://example.com/web/`, which the URL generator puts in front.
+     */
+    private function withoutBase(string $path): string
+    {
+        $base = $this->urlGenerator->getContext()
+            ->getBaseUrl();
+
+        return $base !== '' && ($path === $base || str_starts_with($path, $base . '/'))
+            ? '/' . mb_ltrim(mb_substr($path, mb_strlen($base)), '/')
+            : $path;
     }
 }

@@ -16,6 +16,7 @@ use Throwable;
 use TomVondracek\RequestAnalytics\Collector\CollectListener;
 use TomVondracek\RequestAnalytics\Config\ConfigLoader;
 use TomVondracek\RequestAnalytics\Diagnostics\FailureReporter;
+use TomVondracek\RequestAnalytics\Insight\InsightsReport;
 use TomVondracek\RequestAnalytics\Security\ResponseHeaders;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 
@@ -53,6 +54,7 @@ final readonly class RollupUrlListener
     /**
      * @param Closure(): RollupService $rollupService
      * @param Closure(): AnalyticsDatabase $database
+     * @param Closure(): InsightsReport $insightsReport
      */
     public function __construct(
         private ConfigLoader $configLoader,
@@ -61,6 +63,8 @@ final readonly class RollupUrlListener
         private Closure $rollupService,
         #[AutowireServiceClosure(AnalyticsDatabase::class)]
         private Closure $database,
+        #[AutowireServiceClosure(InsightsReport::class)]
+        private Closure $insightsReport,
     ) {
     }
 
@@ -100,6 +104,7 @@ final readonly class RollupUrlListener
         try {
             $rollupService = ($this->rollupService)();
             $result = ($this->database)()->withSchema(static fn (): RollupResult => $rollupService->rollup(self::budgetMs()));
+            ($this->insightsReport)()->refresh($request->getHost());
 
             return self::json($result->toArray());
         } catch (Throwable $exception) {

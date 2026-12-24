@@ -161,6 +161,8 @@
 
 # API
 'The CSRF token is not valid. Reload the page.': 'Het CSRF-token is ongeldig. Herlaad de pagina.'
+'Your session has expired. Reload the page.': 'Je sessie is verlopen. Laad de pagina opnieuw.'
+'Details since %date%; of the days before, only the totals are kept.': 'Details vanaf %date%; van de dagen ervoor blijven alleen de totalen bewaard.'
 'The Request Analytics tables are missing. Run %commands%.': 'De tabellen van Request Analytics ontbreken. Voer %commands% uit.'
 'Request Analytics failed; see the log for details.': 'Request Analytics is mislukt; zie het log voor details.'
 'Change of the share against the period compared with; the tick on a bar is the share then.': 'Verandering van het aandeel ten opzichte van de vergeleken periode; het streepje op de balk is het aandeel van toen.'

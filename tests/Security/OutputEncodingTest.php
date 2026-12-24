@@ -155,7 +155,7 @@ final class OutputEncodingTest extends TestCase
     public function testScriptsLinkOnlyPathsOfTheSite(): void
     {
         $template = (string) file_get_contents(dirname(__DIR__, 2) . '/templates/skeleton/_style.html.twig');
-        self::assertSame(1, preg_match('~window\.raSitePath = .*?\.test\(path\)~s', $template, $function));
+        self::assertSame(1, preg_match('~window\.raSiteUrl = .*?\.test\(path\)~s', $template, $function));
         self::assertSame(1, preg_match('~&& /(.+)/\.test\(path\)~', $function[0], $expression));
         $isSitePath = static fn (string $path): bool => preg_match('/' . $expression[1] . '/', $path) === 1;
 

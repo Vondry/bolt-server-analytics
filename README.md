@@ -327,10 +327,11 @@ the redirect itself:
 - **Untrusted input:** URLs, Referers, UTM values and search terms are normalised to safe whitelists before they are
   stored (e.g. `/a/<script>` is stored as `/a/%3Cscript%3E`), checked again when read from the spool, and escaped
   when shown.
-- **Floods:** made-up values (random missing pages, Referers, search terms) cannot fill the database: of a day with
-  more than 20 000 rows in one table, only the values seen at least `report_threshold_k` times stay (those below are
-  shown as "Other" anyway), so a flood never pushes the site's own values out. The daily totals stay exact. The User-Agent is classified in
-  each process, with no shared cache anybody could fill.
+- **Floods:** made-up values (random missing pages, Referers, search terms, campaigns) can't fill the database: of a day with
+  more than 5 000 rows in one table, the values with the most hits over 28 days stay, and the others are added up as
+  "(other)". The totals stay right. Reports read the 5 000 largest groups and count the rest, so their memory use does
+  not depend on what somebody sends. The User-Agent is classified in each process, with no shared cache anybody could
+  fill.
 - **Debug dump:** off by default, ends by itself (`debug.until`, `debug.max_mb`, deleted 7 days later), never holds a
   cookie, an IP address or a secret of the URL (see [Debugging the collection](#debugging-the-collection)).
 - **At rest:** files are owner-and-group only and never in the public folder. Deleted rows are overwritten

@@ -161,6 +161,8 @@
 
 # API
 'The CSRF token is not valid. Reload the page.': 'CSRF 令牌无效，请重新加载页面。'
+'Your session has expired. Reload the page.': '您的会话已过期。请重新加载页面。'
+'Details since %date%; of the days before, only the totals are kept.': '详细数据始于 %date%；更早的日期仅保留总计。'
 'The Request Analytics tables are missing. Run %commands%.': '缺少 Request Analytics 数据表。请运行 %commands%。'
 'Request Analytics failed; see the log for details.': 'Request Analytics 出错，详情请查看日志。'
 'Change of the share against the period compared with; the tick on a bar is the share then.': '份额相对于对比期间的变化；条形上的刻度为当时的份额。'

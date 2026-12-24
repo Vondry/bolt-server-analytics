@@ -50,16 +50,16 @@
 }|json_encode }}">
     <div class="card-header ra-sources__header">
         <span><i class="fas fa-sign-in-alt"></i> &nbsp; {{ 'Sources'|trans({}, domain) }}{{ insightsUi.badge(insights, 'sources') }}</span>
-        <span class="btn-group btn-group-sm" role="tablist">
-            <button type="button" class="btn btn-light active" role="tab" data-ra-tab="sources" aria-selected="true">{{ 'Channels & sources'|trans({}, domain) }}</button>
-            <button type="button" class="btn btn-light" role="tab" data-ra-tab="campaigns" aria-selected="false">{{ 'Campaigns'|trans({}, domain) }} <span class="ra-sources__count" data-ra-count="campaigns"></span></button>
-            <button type="button" class="btn btn-light" role="tab" data-ra-tab="aliases" aria-selected="false">{{ 'Aliases & QR codes'|trans({}, domain) }} <span class="ra-sources__count" data-ra-count="aliases"></span></button>
+        <span class="btn-group btn-group-sm" role="group" aria-label="{{ 'Sources'|trans({}, domain) }}">
+            <button type="button" class="btn btn-light active" data-ra-tab="sources" aria-pressed="true">{{ 'Channels & sources'|trans({}, domain) }}</button>
+            <button type="button" class="btn btn-light" data-ra-tab="campaigns" aria-pressed="false">{{ 'Campaigns'|trans({}, domain) }} <span class="ra-sources__count" data-ra-count="campaigns"></span></button>
+            <button type="button" class="btn btn-light" data-ra-tab="aliases" aria-pressed="false">{{ 'Aliases & QR codes'|trans({}, domain) }} <span class="ra-sources__count" data-ra-count="aliases"></span></button>
         </span>
     </div>
     <div class="card-body">
         {{ insightsUi.strip(insights, 'sources') }}
         {# Channels & sources #}
-        <div role="tabpanel" data-ra-panel="sources">
+        <div data-ra-panel="sources">
             <div class="ra-sources__channels" data-ra-channels><ul class="list-unstyled mb-0">{{ skeleton.list(4) }}</ul></div>
             <div class="ra-sources__toolbar">
                 <button type="button" class="btn btn-sm btn-light" data-ra-all-channels hidden>&larr; {{ 'All channels'|trans({}, domain) }}</button>
@@ -90,7 +90,7 @@
         </div>
 
         {# Campaigns #}
-        <div role="tabpanel" data-ra-panel="campaigns" hidden>
+        <div data-ra-panel="campaigns" hidden>
             <div class="table-responsive" data-ra-campaign-table hidden>
                 <table class="table table-sm ra-sources__table">
                     <thead><tr>
@@ -119,7 +119,7 @@
         </div>
 
         {# Aliases & QR codes #}
-        <div role="tabpanel" data-ra-panel="aliases" hidden>
+        <div data-ra-panel="aliases" hidden>
             <div class="table-responsive" data-ra-alias-table hidden>
                 <table class="table table-sm ra-sources__table">
                     <thead><tr>
@@ -264,13 +264,12 @@
     function get(url, params, tab) {
         var current = ++requests[tab];
         return window.raLoading(root, window.raFetch(url + '?' + new URLSearchParams(params))
-            .then(function (response) {
-                return response.json().then(function (body) {
-                    if (!response.ok) { throw new Error(body && body.message ? body.message : ''); }
-                    return body;
-                });
-            })
-            .then(function (body) { return current === requests[tab] ? body : null; }));
+            .then(window.raJson)
+            .then(function (body) {
+                if (current !== requests[tab]) { return null; }
+                window.raSince(root, body);
+                return body;
+            }));
     }
 
     // Channels & sources
@@ -440,7 +439,7 @@
             root.querySelectorAll('[data-ra-tab]').forEach(function (other) {
                 var active = other === button;
                 other.classList.toggle('active', active);
-                other.setAttribute('aria-selected', active ? 'true' : 'false');
+                other.setAttribute('aria-pressed', active ? 'true' : 'false');
             });
             root.querySelectorAll('[data-ra-panel]').forEach(function (panel) { panel.hidden = panel.dataset.raPanel !== state.tab; });
             loadTab();

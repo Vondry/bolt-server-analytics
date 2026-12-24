@@ -134,13 +134,12 @@
         var current = ++request;
         var params = new URLSearchParams({ from: range.from, to: range.to });
         window.raLoading(root, window.raFetch(config.hoursUrl + '?' + params)
-            .then(function (response) {
-                return response.json().then(function (body) {
-                    if (!response.ok) { throw new Error(body && body.message ? body.message : ''); }
-                    return body;
-                });
+            .then(window.raJson)
+            .then(function (body) {
+                if (current !== request) { return; }
+                render(body);
+                window.raSince(root, body);
             })
-            .then(function (body) { if (current === request) { render(body); } })
             .catch(function (error) {
                 if (current !== request) { return; }
                 grid.textContent = '';

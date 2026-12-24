@@ -18,13 +18,13 @@ final class BrokenLinkRuleTest extends TestCase
      */
     public function testALinkOfTheSiteFiresWhateverItsCountWithThePageProbablyMeant(): void
     {
-        $data = self::broken([['/stary-program', '/', 1]]);
+        $data = self::broken([['/stary-program', '/', 1], ['/stary-program', '/', 1]]);
 
         $insights = (new BrokenLinkRule())->evaluate(Insights::context($data, self::catalog()));
 
         self::assertSame(['broken-link:/stary-program'], Insights::ids($insights));
-        self::assertSame([Insight::SECTION_BROKEN_LINKS, Insight::KIND_FIX, 1.0, 'ra-broken-links'], [$insights[0]->section, $insights[0]->kind, $insights[0]->impact, $insights[0]->target()]);
-        self::assertSame('Homepage links to /stary-program, which does not exist (requests: 1). → Probably Program was meant: fix the link on that page.', Insights::text($insights[0]));
+        self::assertSame([Insight::SECTION_BROKEN_LINKS, Insight::KIND_FIX, 2.0, 'ra-broken-links'], [$insights[0]->section, $insights[0]->kind, $insights[0]->impact, $insights[0]->target()]);
+        self::assertSame('Homepage links to /stary-program, which does not exist (requests: 2). → Probably Program was meant: fix the link on that page.', Insights::text($insights[0]));
     }
 
     public function testRequestsFromOtherSitesFireFrom10(): void
@@ -122,5 +122,24 @@ final class BrokenLinkRuleTest extends TestCase
             '/vstupenky' => 'Vstupenky',
             '/kontakt' => 'Kontakt',
         ]);
+    }
+
+    /**
+     * The Referer comes from the client: one request can claim any page of the site.
+     */
+    public function testOneRequestIsNoBrokenLink(): void
+    {
+        $rule = new BrokenLinkRule();
+        self::assertSame([], $rule->evaluate(Insights::context(self::broken([['/made-up', '/about', 1]]), k: 5)));
+        self::assertSame([], $rule->evaluate(Insights::context(self::broken([['/made-up', '/about', 1]]), k: 1)));
+        self::assertSame([], $rule->evaluate(Insights::context(self::broken([['/made-up', '/about', 4]]), k: 5)));
+        self::assertCount(1, $rule->evaluate(Insights::context(self::broken([['/old', '/about', 5]]), k: 5)));
+
+        // A real link is followed again on another day.
+        $data = new MemoryInsightData();
+        foreach (['2026-11-03', '2026-11-09'] as $day) {
+            $data->notFound[] = ['day' => $day, 'path' => '/old', 'ref' => '/about', 'hits' => 1];
+        }
+        self::assertCount(1, $rule->evaluate(Insights::context($data, k: 5)));
     }
 }

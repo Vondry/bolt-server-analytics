@@ -172,18 +172,47 @@ final class MemoryInsightData implements InsightData
         return array_values($sums);
     }
 
-    public function notFound(DayRange $range): array
+    public function missingPages(DayRange $range): array
+    {
+        $this->read(__FUNCTION__);
+        $pages = [];
+        $days = [];
+        foreach (self::in($this->notFound, $range) as $row) {
+            $path = $row['path'];
+            $pages[$path] ??= [
+                'path' => $path,
+                'hits' => 0,
+                'internal' => 0,
+                'external' => 0,
+                'days' => 0,
+            ];
+            $pages[$path]['hits'] += $row['hits'];
+            if (str_starts_with($row['ref'], '/')) {
+                $pages[$path]['internal'] += $row['hits'];
+                $days[$path][$row['day']] = true;
+                $pages[$path]['days'] = count($days[$path]);
+            } elseif ($row['ref'] !== '') {
+                $pages[$path]['external'] += $row['hits'];
+            }
+        }
+
+        return array_values($pages);
+    }
+
+    public function referers(DayRange $range, array $paths): array
     {
         $this->read(__FUNCTION__);
         $sums = [];
         foreach (self::in($this->notFound, $range) as $row) {
-            $key = $row['path'] . "\0" . $row['ref'];
-            $sums[$key] ??= [
-                'path' => $row['path'],
-                'ref' => $row['ref'],
-                'hits' => 0,
-            ];
-            $sums[$key]['hits'] += $row['hits'];
+            if ($row['ref'] !== '' && in_array($row['path'], $paths, true)) {
+                $key = $row['path'] . "\0" . $row['ref'];
+                $sums[$key] ??= [
+                    'path' => $row['path'],
+                    'ref' => $row['ref'],
+                    'hits' => 0,
+                ];
+                $sums[$key]['hits'] += $row['hits'];
+            }
         }
 
         return array_values($sums);

@@ -6,6 +6,7 @@ namespace TomVondracek\RequestAnalytics\Report;
 
 use InvalidArgumentException;
 use TomVondracek\RequestAnalytics\Collector\Hit;
+use TomVondracek\RequestAnalytics\Collector\Normalizer;
 use TomVondracek\RequestAnalytics\Query\DayRange;
 use TomVondracek\RequestAnalytics\Query\PagesQuery;
 
@@ -43,12 +44,13 @@ final readonly class PagesReport
     /**
      * @param int $page 1 = the first PER_PAGE rows
      * @param string $search part of the path or the title; empty = every page
+     * @param bool $routeTemplates `route_templates`: ids in paths are stored as `:id`
      *
      * @return Report
      *
      * @throws InvalidArgumentException for invalid arguments
      */
-    public function report(string $metric, string $from, string $to, string $order = self::ORDER_MOST, int $page = 1, string $search = '', ?string $compareFrom = null, ?string $compareTo = null, bool $compare = true, int $threshold = 1): array
+    public function report(string $metric, string $from, string $to, string $order = self::ORDER_MOST, int $page = 1, string $search = '', ?string $compareFrom = null, ?string $compareTo = null, bool $compare = true, int $threshold = 1, bool $routeTemplates = false): array
     {
         // Up to today, compared with the days the trend chart compares with.
         [$range, $previous] = $this->summary->ranges($from, $to, $compareFrom, $compareTo, $compare);
@@ -59,7 +61,7 @@ final readonly class PagesReport
         $search = mb_substr(mb_trim($search), 0, self::MAX_SEARCH);
         $defaultLocale = $this->catalog->defaultLocale();
         $titles = $this->catalog->pages();
-        [$rows, $locales] = $this->rows($this->query->views($metric, $range->from, $range->to), $previous instanceof DayRange ? $this->query->views($metric, $previous->from, $previous->to) : null, $titles, $defaultLocale);
+        [$rows, $locales] = $this->rows($this->query->views($metric, $range->from, $range->to), $previous instanceof DayRange ? $this->query->views($metric, $previous->from, $previous->to) : null, $titles, $defaultLocale, $routeTemplates);
 
         $totalViews = array_sum(array_column($rows, 'views'));
         $languages = $this->languages($this->query->visitorLanguages($metric, $range->from, $range->to), $locales, $threshold);
@@ -112,7 +114,7 @@ final readonly class PagesReport
      *
      * @return array{list<Row>, array<string, int>} the rows, and the views per language
      */
-    private function rows(array $views, ?array $previousViews, array $titles, string $defaultLocale): array
+    private function rows(array $views, ?array $previousViews, array $titles, string $defaultLocale, bool $routeTemplates): array
     {
         $prefixes = $this->catalog->locales();
         $rows = [];
@@ -139,6 +141,11 @@ final readonly class PagesReport
         }
 
         foreach ($titles as $path => $title) {
+            // Its views are stored under `/product/:id`: not told apart, but not missing.
+            if ($routeTemplates && Normalizer::path((string) $path, true) !== Normalizer::path((string) $path)) {
+                continue;
+            }
+
             $rows[$path] ??= [
                 'key' => (string) $path,
                 'title' => $title,

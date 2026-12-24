@@ -161,6 +161,8 @@
 
 # API
 'The CSRF token is not valid. Reload the page.': 'CSRF token není platný. Načtěte stránku znovu.'
+'Your session has expired. Reload the page.': 'Vaše přihlášení vypršelo. Načtěte stránku znovu.'
+'Details since %date%; of the days before, only the totals are kept.': 'Podrobnosti od %date%; ze starších dnů se uchovávají jen součty.'
 'The Request Analytics tables are missing. Run %commands%.': 'Chybí tabulky Request Analytics. Spusťte %commands%.'
 'Request Analytics failed; see the log for details.': 'Request Analytics selhalo; podrobnosti najdete v logu.'
 'Change of the share against the period compared with; the tick on a bar is the share then.': 'Změna podílu oproti srovnávanému období; značka na pruhu je tehdejší podíl.'

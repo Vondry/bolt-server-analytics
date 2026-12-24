@@ -161,6 +161,8 @@
 
 # API
 'The CSRF token is not valid. Reload the page.': 'CSRF belirteci geçersiz. Sayfayı yeniden yükleyin.'
+'Your session has expired. Reload the page.': 'Oturumunuzun süresi doldu. Sayfayı yeniden yükleyin.'
+'Details since %date%; of the days before, only the totals are kept.': 'Ayrıntılar şu tarihten itibaren: %date%; önceki günlerin yalnızca toplamları saklanır.'
 'The Request Analytics tables are missing. Run %commands%.': 'Request Analytics tabloları eksik. %commands% komutlarını çalıştırın.'
 'Request Analytics failed; see the log for details.': 'Request Analytics başarısız oldu; ayrıntılar için günlüğe bakın.'
 'Change of the share against the period compared with; the tick on a bar is the share then.': 'Payın karşılaştırılan döneme göre değişimi; çubuktaki işaret o dönemki paydır.'

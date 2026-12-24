@@ -6,6 +6,7 @@ namespace TomVondracek\RequestAnalytics\Report;
 
 use InvalidArgumentException;
 use TomVondracek\RequestAnalytics\Query\FlowQuery;
+use TomVondracek\RequestAnalytics\Query\TopRows;
 
 /**
  * Where the visitors of a page came from and where they went next, within
@@ -114,7 +115,7 @@ final readonly class PageFlowReport
         $steps = [];
         $other = 0;
         foreach ($moves as $key => $hits) {
-            if ($hits < $threshold || count($steps) >= self::MAX_STEPS) {
+            if ($hits < $threshold || count($steps) >= self::MAX_STEPS || $key === TopRows::OTHER) {
                 $other += $hits;
 
                 continue;

@@ -64,9 +64,21 @@ interface InsightData
     public function movesInto(DayRange $range, string $prefix): array;
 
     /**
-     * @return list<array{path: string, ref: string, hits: int}> `ref`: a path of this site, a host, or '' (typed, bookmarked)
+     * Missing pages, those with a Referer of this site first.
+     *
+     * @return list<array{path: string, hits: int, internal: int, external: int, days: int}> requests, those with a
+     *     Referer that is a path of this site, or another site, and the days with one of this site
      */
-    public function notFound(DayRange $range): array;
+    public function missingPages(DayRange $range): array;
+
+    /**
+     * Where the requests for missing pages came from, the most frequent first.
+     *
+     * @param list<string> $paths
+     *
+     * @return list<array{path: string, ref: string, hits: int}> `ref`: a path of this site, or a host
+     */
+    public function referers(DayRange $range, array $paths): array;
 
     /**
      * @return list<array{term: string, hits: int}>
