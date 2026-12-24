@@ -15,7 +15,6 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Session\Session;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
-use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Symfony\Component\Security\Core\User\InMemoryUser;
@@ -33,6 +32,7 @@ use TomVondracek\RequestAnalytics\Tests\Support\Database;
 use TomVondracek\RequestAnalytics\Tests\Support\FakePageCatalog;
 use TomVondracek\RequestAnalytics\Tests\Support\MemoryLogger;
 use TomVondracek\RequestAnalytics\Tests\Support\Pipeline;
+use TomVondracek\RequestAnalytics\Tests\Support\RouteAttributes;
 use TomVondracek\RequestAnalytics\Tests\Support\Translations;
 
 #[Group('database')]
@@ -58,9 +58,9 @@ final class ApiControllerTest extends TestCase
 
     public function testRoutesAreBelowTheBackendUrlAndNeedTheDashboardPermission(): void
     {
-        $prefix = (new ReflectionClass(ApiController::class))->getAttributes(Route::class)[0]->newInstance();
-        self::assertSame('%bolt.backend_url%/extension/request-analytics/api', $prefix->path);
-        self::assertSame('request_analytics_api_', $prefix->name);
+        $prefix = RouteAttributes::of(new ReflectionClass(ApiController::class));
+        self::assertSame('%bolt.backend_url%/extension/request-analytics/api', $prefix['path']);
+        self::assertSame('request_analytics_api_', $prefix['name']);
 
         foreach ([
             'trend' => ['/trend', [Request::METHOD_GET], ApiController::ROUTE_TREND],
@@ -78,9 +78,9 @@ final class ApiControllerTest extends TestCase
             'hours' => ['/hours', [Request::METHOD_GET], ApiController::ROUTE_HOURS],
         ] as $action => [$path, $methods, $name]) {
             $method = new ReflectionMethod(ApiController::class, $action);
-            $route = $method->getAttributes(Route::class)[0]->newInstance();
+            $route = RouteAttributes::of($method);
 
-            self::assertSame([$path, $methods, $name], [$route->path, $route->methods, $prefix->name . $route->name]);
+            self::assertSame([$path, $methods, $name], [$route['path'], $route['methods'], 'request_analytics_api_' . (is_string($route['name']) ? $route['name'] : '')]);
             self::assertSame(AnalyticsVoter::VIEW, $method->getAttributes(IsGranted::class)[0]->newInstance()->attribute);
         }
     }
@@ -95,9 +95,9 @@ final class ApiControllerTest extends TestCase
             'erase' => ['/erase', [Request::METHOD_POST], ApiController::ROUTE_ERASE],
         ] as $action => [$path, $methods, $name]) {
             $method = new ReflectionMethod(ApiController::class, $action);
-            $route = $method->getAttributes(Route::class)[0]->newInstance();
+            $route = RouteAttributes::of($method);
 
-            self::assertSame([$path, $methods, $name], [$route->path, $route->methods, 'request_analytics_api_' . $route->name]);
+            self::assertSame([$path, $methods, $name], [$route['path'], $route['methods'], 'request_analytics_api_' . (is_string($route['name']) ? $route['name'] : '')]);
             self::assertSame(AnalyticsVoter::DELETE, $method->getAttributes(IsGranted::class)[0]->newInstance()->attribute);
         }
     }

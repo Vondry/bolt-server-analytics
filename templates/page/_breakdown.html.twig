@@ -250,8 +250,10 @@
                     + ' · ' + format(body.from) + ' – ' + format(body.to)
                     + (body.previousFrom ? ' · ' + i18n.compared.replace('%value%', format(body.previousFrom) + ' – ' + format(body.previousTo)) : '');
                 root.querySelector('[data-ra-hint]').hidden = !body.previousFrom;
-                cards().forEach(function (card) { draw(card, card.dataset.raDimension, body); });
-                window.raSince(root, body);
+                cards().forEach(function (card) {
+                    draw(card, card.dataset.raDimension, body);
+                    window.raSince(card, body);
+                });
             })
             .catch(function (error) { if (current === request) { fail(error.message); } }));
     }

@@ -174,7 +174,8 @@ final class AnalyticsMenuTest extends TestCase
             $collection->add(AnalyticsController::ROUTE, new Route('/bolt/extension/request-analytics'));
         }
 
-        $requests = new RequestStack([$request ?? Request::create('/bolt/')]);
+        $requests = new RequestStack();
+        $requests->push($request ?? Request::create('/bolt/'));
 
         $report = new InsightsReport([$rule ?? self::rule($insights)], new MemoryInsightData(), new FakePageCatalog(), $this->project->configLoader(), $this->project->siteTime(), new ArrayAdapter(), $logger ?? new MemoryLogger());
         if ($computed) {

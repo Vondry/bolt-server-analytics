@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TomVondracek\RequestAnalytics\Tests\Security;
 
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
 use Symfony\Component\Security\Core\Authentication\AuthenticationTrustResolver;
 use Symfony\Component\Security\Core\Authentication\Token\NullToken;
 use Symfony\Component\Security\Core\Authentication\Token\RememberMeToken;
@@ -66,8 +67,8 @@ final class AnalyticsVoterTest extends TestCase
      */
     public function testLoginFromTheRememberMeCookieIsEnough(): void
     {
-        self::assertSame([true, true], $this->may(new RememberMeToken(new InMemoryUser('admin', null, ['ROLE_ADMIN']), 'main')));
-        self::assertSame([false, false], $this->may(new RememberMeToken(new InMemoryUser('editor', null, ['ROLE_EDITOR']), 'main')), 'still only with the roles');
+        self::assertSame([true, true], $this->may(self::rememberMe('admin', 'ROLE_ADMIN')));
+        self::assertSame([false, false], $this->may(self::rememberMe('editor', 'ROLE_EDITOR')), 'still only with the roles');
     }
 
     public function testNobodyWithoutALogin(): void
@@ -162,5 +163,14 @@ final class AnalyticsVoterTest extends TestCase
     private function login(string $role): UsernamePasswordToken
     {
         return new UsernamePasswordToken(new InMemoryUser('user', null, [$role]), 'main', [$role]);
+    }
+
+    private static function rememberMe(string $user, string $role): RememberMeToken
+    {
+        // Symfony 6.4 also wants a secret, which later versions no longer take.
+        $arguments = [new InMemoryUser($user, null, [$role]), 'main', 'secret'];
+        $class = new ReflectionClass(RememberMeToken::class);
+
+        return $class->newInstanceArgs(array_slice($arguments, 0, $class->getConstructor()?->getNumberOfRequiredParameters() ?? 0));
     }
 }

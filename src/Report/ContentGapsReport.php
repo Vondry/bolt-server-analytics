@@ -12,9 +12,10 @@ use TomVondracek\RequestAnalytics\Query\TopRows;
 /**
  * Broken links and site search: what visitors wanted and did not find.
  *
- * - A missing page linked from a page of this site is listed whatever its
- *   count: the address comes from the site's own markup, and the fix is to
- *   change that link. One known only from other sites or typed in is listed
+ * - A missing page with a Referer of this site is listed whatever its count:
+ *   most likely the site's own markup links to it, and the fix is to change
+ *   that link. (The Referer comes from the client, so a single request proves
+ *   nothing; BrokenLinkRule asks for more.) One known only from other sites or typed in is listed
  *   from `report_threshold_k` requests on, since a typed address can hold
  *   anything; the rest is a count.
  * - Search terms are stored redacted; terms below the threshold are a count.

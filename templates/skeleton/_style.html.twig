@@ -146,7 +146,7 @@
     };
 
     window.raSince = window.raSince || function (card, data) {
-        var note = card.querySelector('[data-ra-since]');
+        var note = card.querySelector('[data-ra-details-since]');
         if (!data.detailsFrom) {
             if (note) { note.remove(); }
             return;
@@ -154,7 +154,7 @@
         if (!note) {
             note = document.createElement('p');
             note.className = 'text-muted small';
-            note.setAttribute('data-ra-since', '');
+            note.setAttribute('data-ra-details-since', '');
             (card.querySelector('.card-body') || card).prepend(note);
         }
         var api = document.getElementById('ra-api');

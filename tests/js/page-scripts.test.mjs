@@ -68,7 +68,7 @@ test('a card says from which day on it has details', () => {
     const notes = [];
     const card = {
         note: null,
-        querySelector(selector) { return selector === '[data-ra-since]' ? this.note : { prepend: (node) => { this.note = node; notes.push(node); node.remove = () => { this.note = null; }; } }; },
+        querySelector(selector) { return selector === '[data-ra-details-since]' ? this.note : { prepend: (node) => { this.note = node; notes.push(node); node.remove = () => { this.note = null; }; } }; },
     };
     const { raSince } = shared({ since: 'Details since %date%.' }, { createElement: () => ({ setAttribute() {} }) });
 
@@ -81,6 +81,8 @@ test('a card says from which day on it has details', () => {
     raSince(card, { detailsFrom: null });
     assert.equal(card.note, null);
 
+    // The delete dialog has attributes of its own with a similar name.
+    assert.doesNotMatch(template('page/_erase.html.twig'), /data-ra-details-since/);
     for (const name of ['_breakdown', '_pages', '_sources', '_gaps', '_hours', '_bots']) {
         assert.match(template(`page/${name}.html.twig`), /raSince\(/, name);
     }
