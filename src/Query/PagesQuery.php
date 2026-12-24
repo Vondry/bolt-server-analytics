@@ -29,7 +29,8 @@ final readonly class PagesQuery
      * @param string $from first day (Y-m-d), validated by the caller
      * @param string $to last day (Y-m-d), validated by the caller
      *
-     * @return array<string, int> path => page views (or visits), only paths with any
+     * @return array<string, int> path => page views (or visits), only paths with any: the largest
+     *     TopRows::PAGES, and the others as TopRows::OTHER
      */
     public function views(string $metric, string $from, string $to): array
     {
@@ -37,16 +38,14 @@ final readonly class PagesQuery
             throw new InvalidArgumentException(sprintf('"metric" must be one of %s, "%s" given.', implode(' | ', RequestAnalyticsConfig::METRICS), $metric));
         }
 
-        $rows = $this->connection->fetchAllAssociative(
-            sprintf(
-                'SELECT path, SUM(hits) AS views FROM %s WHERE day >= :from AND day <= :to%s GROUP BY path',
-                $this->tables->pages(),
-                $metric === 'entries' ? ' AND is_entry' : '',
-            ),
-            [
-                'from' => $from,
-                'to' => $to,
-            ]
+        $entries = $metric === 'entries' ? ' AND is_entry' : '';
+        $range = [
+            'from' => $from,
+            'to' => $to,
+        ];
+        $rows = $this->connection->iterateAssociative(
+            sprintf('SELECT path, SUM(hits) AS views FROM %s WHERE day >= :from AND day <= :to%s GROUP BY path ORDER BY SUM(hits) DESC, path LIMIT %d', $this->tables->pages(), $entries, TopRows::PAGES),
+            $range
         );
 
         $views = [];
@@ -55,6 +54,14 @@ final readonly class PagesQuery
             $count = $row['views'] ?? null;
             if (is_string($path) && is_numeric($count) && (int) $count > 0) {
                 $views[$path] = (int) $count;
+            }
+        }
+
+        if (count($views) >= TopRows::PAGES) {
+            $total = $this->connection->fetchOne(sprintf('SELECT SUM(hits) FROM %s WHERE day >= :from AND day <= :to%s', $this->tables->pages(), $entries), $range);
+            $rest = (is_numeric($total) ? (int) $total : 0) - array_sum($views);
+            if ($rest > 0) {
+                $views[TopRows::OTHER] = ($views[TopRows::OTHER] ?? 0) + $rest;
             }
         }
 

@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use RuntimeException;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -19,6 +20,8 @@ use TomVondracek\RequestAnalytics\Aggregation\VisitRollupListener;
 use TomVondracek\RequestAnalytics\Collector\CollectListener;
 use TomVondracek\RequestAnalytics\Collector\Hit;
 use TomVondracek\RequestAnalytics\Diagnostics\Throttle;
+use TomVondracek\RequestAnalytics\Insight\InsightsReport;
+use TomVondracek\RequestAnalytics\Insight\Rule\BrokenLinkRule;
 use TomVondracek\RequestAnalytics\Tests\Support\MemoryLogger;
 use TomVondracek\RequestAnalytics\Tests\Support\Pipeline;
 
@@ -27,9 +30,11 @@ final class VisitRollupListenerTest extends TestCase
 {
     private Pipeline $pipeline;
     private MemoryLogger $logger;
+    private ArrayAdapter $cache;
 
     protected function setUp(): void
     {
+        $this->cache = new ArrayAdapter();
         $this->pipeline = new Pipeline();
         $this->logger = new MemoryLogger();
     }
@@ -153,6 +158,24 @@ final class VisitRollupListenerTest extends TestCase
     }
 
     /**
+     * Nobody has to open the Analytics page for the menu item to warn.
+     */
+    public function testTheNumberForTheMenuIsRenewed(): void
+    {
+        $this->pipeline->analyticsDatabase()
+            ->install();
+        $this->pipeline->daily(['2026-01-01' => 10]);
+        foreach (['/old', '/older'] as $path) {
+            $this->pipeline->notFound('2026-11-11', $path, 9, '/program');
+        }
+        $this->spool();
+
+        $this->terminate($this->listener());
+
+        self::assertSame(2, $this->pipeline->insightsReport(cache: $this->cache)->fixes());
+    }
+
+    /**
      * A failure never reaches the visitor's request: it is logged.
      */
     public function testFailureIsLogged(): void
@@ -163,6 +186,7 @@ final class VisitRollupListenerTest extends TestCase
             $this->pipeline->project->failureReporter($this->logger),
             static fn (): RollupService => throw new RuntimeException('The database is gone.'),
             $this->pipeline->analyticsDatabase(...),
+            $this->pipeline->insightsReport(...),
             responseSent: true,
         );
 
@@ -180,6 +204,7 @@ final class VisitRollupListenerTest extends TestCase
             $this->pipeline->project->failureReporter($this->logger),
             $this->pipeline->rollupService(...),
             $this->pipeline->analyticsDatabase(...),
+            fn (): InsightsReport => $this->pipeline->insightsReport([new BrokenLinkRule()], $this->cache),
             $environment,
             $debug,
             $responseSent,

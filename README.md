@@ -216,7 +216,7 @@ of that path), so nobody can tell it exists. A rollup of the URL runs for up to 
 says so and the URL answers no call; the statistics go on.
 
 **Failures never break a page.** Any error (full disk, broken config, unreachable database) is logged at level `error`
-to Bolt's log, at most once per 5 minutes. The spool is capped at `max_spool_mb`.
+to Bolt's log, at most once per 5 minutes. The spool is capped at `max_spool_mb`, checked for each new file and every 4 MB.
 
 ### Debugging the collection
 
@@ -241,9 +241,9 @@ why it was not counted (a prefetch, an excluded path, a redirect, not a page ope
 with `APP_ENV=dev`, where nothing is collected: `collected` is then `false` and the reason says so.
 
 The dump holds no secrets: only the headers the extension reads (never `Cookie`, `Authorization`, a CSRF token or an IP
-address such as `X-Forwarded-For`); in the URL and the Referer, parameters named like a secret (`token`, `password`,
-`key`, `code`, …), token-like path segments and e-mail addresses are masked (`***`, `(redacted)`); of a visitor who
-sent GPC or DNT only the path, the signal and the decision. The dump stops at `until` or at `max_mb`, and the file is
+address such as `X-Forwarded-For`); in the URL and the Referer, only the values of parameters the extension reads
+(`utm_*`, `search_params`, the alias marker), the others as `***`; token-like path segments and e-mail addresses are
+masked too. Of any request of a visitor who sent GPC or DNT only the path, the signal and the decision. The dump stops at `until` or at `max_mb`, and the file is
 deleted 7 days after its last line. It is still a record per request: switch it on only for as long as you need it.
 
 ## The Analytics page
@@ -282,7 +282,7 @@ language of Bolt's backend; override texts with `translations/request_analytics.
 | Insight | Fires when |
 |---|---|
 | ⚙️ The numbers cannot be trusted | a day without page views after 14 busy ones; the site's own host counted as a referral; ≥ 30 % of visits without a referrer at < 1.1 pages per visit |
-| 🔧 Broken links that lose visitors | a missing page linked from the site, or requested ≥ max(k, 10) times from elsewhere; suggests the page probably meant |
+| 🔧 Broken links that lose visitors | a missing page requested ≥ max(k, 2) times or on two days from a page of the site, or ≥ max(k, 10) times from elsewhere; suggests the page probably meant |
 | 🔧 Where the lost visits went | visits fell ≥ 20 % (from ≥ 300), split by channel and landing page |
 | 🔧 A browser or device stopped working well | its pages per visit fell ≥ 25 % while others changed < 10 % |
 | 🚀 A language visitors want | ≥ 10 % and 100 visits ask for a language the site doesn't have |
@@ -293,7 +293,8 @@ language of Bolt's backend; override texts with `translations/request_analytics.
 Kinds: ⚙️ setup (comes first, and hides the insights that rely on the doubted data), 🔧 fix, 🚀 grow, ⚖️ decide.
 Changes compare the last 28 complete days with the 28 before; the rest uses the last 90 complete days. Today is never
 included. Insights resolve themselves when the numbers recover, so there is nothing to dismiss. They are computed on
-the server, at most once a day, and cached. With two or more fixes, the Analytics menu icon turns into a warning.
+the server, at most once a day, and cached. With two or more fixes, the Analytics menu icon turns into a warning; the
+menu only reads their number, which a rollup or the Analytics page has stored.
 
 **Deleting statistics** removes every aggregate, raw row and spool file of the chosen days in one transaction, and
 logs who did it. Only whole days can be deleted. With several web servers, only the spool of the server handling the
@@ -327,10 +328,11 @@ the redirect itself:
 - **Untrusted input:** URLs, Referers, UTM values and search terms are normalised to safe whitelists before they are
   stored (e.g. `/a/<script>` is stored as `/a/%3Cscript%3E`), checked again when read from the spool, and escaped
   when shown.
-- **Floods:** made-up values (random missing pages, Referers, search terms) cannot fill the database: of a day with
-  more than 20 000 rows in one table, only the values seen at least `report_threshold_k` times stay (those below are
-  shown as "Other" anyway), so a flood never pushes the site's own values out. The daily totals stay exact. The User-Agent is classified in
-  each process, with no shared cache anybody could fill.
+- **Floods:** made-up values (random missing pages, Referers, search terms, campaigns) can't fill the database: of a day with
+  more than 5 000 rows in one table, the values with the most hits over 28 days stay, and the others are added up as
+  "(other)". The totals stay right. Reports read the 5 000 largest groups and count the rest, so their memory use does
+  not depend on what somebody sends. The User-Agent is classified in each process, with no shared cache anybody could
+  fill.
 - **Debug dump:** off by default, ends by itself (`debug.until`, `debug.max_mb`, deleted 7 days later), never holds a
   cookie, an IP address or a secret of the URL (see [Debugging the collection](#debugging-the-collection)).
 - **At rest:** files are owner-and-group only and never in the public folder. Deleted rows are overwritten

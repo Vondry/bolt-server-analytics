@@ -104,7 +104,7 @@ final class AnalyticsMenuTest extends TestCase
     {
         $insights = array_map(static fn (string $kind, int $index): Insight => new Insight('insight-' . $index, Insight::SECTION_BROKEN_LINKS, $kind, 10, Message::of('Redirect it to the page that replaced it.')), $kinds, array_keys($kinds));
 
-        $item = $this->menu($this->analyticsMenu(insights: $insights))->getChild(AnalyticsMenu::NAME);
+        $item = $this->menu($this->analyticsMenu(insights: $insights, computed: true))->getChild(AnalyticsMenu::NAME);
 
         self::assertSame($icon, $item?->getExtra('icon'));
     }
@@ -139,7 +139,8 @@ final class AnalyticsMenuTest extends TestCase
             }
         };
 
-        $item = $this->menu($this->analyticsMenu(rule: $failing, logger: $logger))->getChild(AnalyticsMenu::NAME);
+        $item = $this->menu($this->analyticsMenu(rule: $failing, logger: $logger))
+            ->getChild(AnalyticsMenu::NAME);
 
         self::assertSame(AnalyticsMenu::ICON, $item?->getExtra('icon'));
         self::assertSame([], $logger->records);
@@ -162,7 +163,7 @@ final class AnalyticsMenuTest extends TestCase
     /**
      * @param list<Insight> $insights what the rules find
      */
-    private function analyticsMenu(bool $granted = true, bool $routes = true, string $locale = 'en', ?Request $request = null, array $insights = [], ?InsightRule $rule = null, ?MemoryLogger $logger = null): AnalyticsMenu
+    private function analyticsMenu(bool $granted = true, bool $routes = true, string $locale = 'en', ?Request $request = null, array $insights = [], ?InsightRule $rule = null, ?MemoryLogger $logger = null, bool $computed = false): AnalyticsMenu
     {
         $authorization = self::createStub(AuthorizationCheckerInterface::class);
         $authorization->method('isGranted')
@@ -173,7 +174,13 @@ final class AnalyticsMenuTest extends TestCase
             $collection->add(AnalyticsController::ROUTE, new Route('/bolt/extension/request-analytics'));
         }
 
-        $requests = new RequestStack([$request ?? Request::create('/bolt/')]);
+        $requests = new RequestStack();
+        $requests->push($request ?? Request::create('/bolt/'));
+
+        $report = new InsightsReport([$rule ?? self::rule($insights)], new MemoryInsightData(), new FakePageCatalog(), $this->project->configLoader(), $this->project->siteTime(), new ArrayAdapter(), $logger ?? new MemoryLogger());
+        if ($computed) {
+            $report->refresh();
+        }
 
         return new AnalyticsMenu(
             new UrlGenerator($collection, new RequestContext()),
@@ -181,7 +188,7 @@ final class AnalyticsMenuTest extends TestCase
             $authorization,
             $this->project->configLoader(),
             $requests,
-            new InsightsReport([$rule ?? self::rule($insights)], new MemoryInsightData(), new FakePageCatalog(), $this->project->configLoader(), $this->project->siteTime(), new ArrayAdapter(), $logger ?? new MemoryLogger()),
+            $report,
         );
     }
 

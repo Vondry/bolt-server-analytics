@@ -74,10 +74,37 @@ final readonly class SummaryReport
     }
 
     /**
+     * From which day on the detailed tables know about $range, when they no
+     * longer hold all of it; null when they do, or never had more.
+     *
+     * @param string|null $firstDetailedDay RequestAnalyticsConfig::firstDetailedDay()
+     */
+    public function detailsFrom(DayRange $range, ?string $firstDetailedDay): ?string
+    {
+        if ($firstDetailedDay === null || $range->from >= $firstDetailedDay) {
+            return null;
+        }
+
+        // The daily totals are never deleted for their age.
+        $firstDay = $this->query->firstDay();
+
+        return $firstDay !== null && $firstDay < $firstDetailedDay ? $firstDetailedDay : null;
+    }
+
+    /**
+     * Today in the site timezone, Y-m-d.
+     */
+    public function today(): string
+    {
+        return $this->siteTime->now()
+            ->format('Y-m-d');
+    }
+
+    /**
      * A range cut at today, so it can be compared with the one before.
      */
     public function comparable(DayRange $range): DayRange
     {
-        return $range->until($this->siteTime->now()->format('Y-m-d'));
+        return $range->until($this->today());
     }
 }

@@ -9,6 +9,7 @@ use DateTimeZone;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\ParameterType;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use TomVondracek\RequestAnalytics\Query\TopRows;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 use TomVondracek\RequestAnalytics\Storage\TableNames;
 
@@ -19,14 +20,12 @@ use TomVondracek\RequestAnalytics\Storage\TableNames;
  * missing pages, Referers of the site with random paths, random terms). Each
  * would be a row of its own, kept for `retention_months`.
  *
- * So a table that has more than MAX_ROWS rows of one day keeps of that day
- * only the values seen at least `report_threshold_k` times (2 at least):
- * those below are shown as "Other" anyway. A flood of values sent once, or a
- * few times, is gone, and a value of the site seen k times that day stays
- * however many made-up ones arrive: a flood never pushes real values out.
- * (One who sends every value k times pays k requests per row.) A real site
- * gets nowhere near that many different values a day. The daily totals
- * (`ra_daily`) stay as they are: they hold no values.
+ * So of a day with more than MAX_ROWS rows, a table keeps the values with the
+ * most hits, counted over WINDOW_DAYS: a value of the site that comes back
+ * every day stays, also when it is small on each. The others are added up in
+ * one row named TopRows::OTHER (one for each channel), so every total stays
+ * as it was. A real site gets nowhere near that many different values a day.
+ * The daily totals (`ra_daily`) hold no values.
  *
  * Runs once a day with the retention cleanup, on the days before today that
  * a backlog of the spool can still reach.
@@ -36,13 +35,18 @@ final readonly class DailyCap
     /**
      * Rows of a day in one table.
      */
-    public const MAX_ROWS = 20_000;
+    public const MAX_ROWS = 5000;
 
     /**
      * Days before today that are checked: longer than a backlog of the spool
      * usually is (a visit starts a rollup every hour).
      */
     private const DAYS_CHECKED = 40;
+
+    /**
+     * Days up to the one that is capped over which the hits of a value count.
+     */
+    private const WINDOW_DAYS = 28;
 
     public function __construct(
         #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
@@ -54,19 +58,15 @@ final readonly class DailyCap
 
     /**
      * @param string $today Y-m-d, site timezone; today itself is not checked
-     * @param int $threshold `report_threshold_k`: rows of a day over the limit with fewer hits go
      *
-     * @return int rows deleted
+     * @return int rows that became a part of "other"
      */
-    public function apply(string $today, int $threshold): int
+    public function apply(string $today): int
     {
-        $below = max(2, $threshold);
-        $from = (new DateTimeImmutable($today, new DateTimeZone('UTC')))
-            ->modify(sprintf('-%d days', self::DAYS_CHECKED))
-            ->format('Y-m-d');
-        $deleted = 0;
+        $from = self::daysBefore($today, self::DAYS_CHECKED);
+        $folded = 0;
 
-        foreach ($this->tables() as $table) {
+        foreach ($this->tables() as $table => [$columns, $other]) {
             // The table names and the limit are the extension's own.
             $days = $this->connection->fetchFirstColumn(sprintf('SELECT day FROM %s WHERE day >= :from AND day < :today GROUP BY day HAVING COUNT(*) > %d', $table, $this->maxRows), [
                 'from' => $from,
@@ -74,37 +74,195 @@ final readonly class DailyCap
             ]);
 
             foreach ($days as $day) {
-                if (! is_string($day)) {
-                    continue;
+                if (is_string($day)) {
+                    // Y-m-d; MySQL may add a time to a DATE in some drivers.
+                    $folded += $this->fold($table, $columns, $other, mb_substr($day, 0, 10));
                 }
-
-                // Y-m-d; MySQL may add a time to a DATE in some drivers.
-                $deleted += (int) $this->connection->executeStatement(sprintf('DELETE FROM %s WHERE day = :day AND hits < :below', $table), [
-                    'day' => mb_substr($day, 0, 10),
-                    'below' => $below,
-                ], [
-                    'below' => ParameterType::INTEGER,
-                ]);
             }
         }
 
-        return $deleted;
+        return $folded;
     }
 
     /**
-     * The aggregate tables keyed by values a visitor sends.
+     * Rewrites a day: the rows that stay, and one "other" row for each value
+     * of the columns that "other" keeps. (Deleting the rest in place needs a
+     * subquery on the same table, which MySQL refuses.)
      *
-     * @return list<string>
+     * @param list<string> $columns
+     * @param array<string, string> $other
+     */
+    private function fold(string $table, array $columns, array $other, string $day): int
+    {
+        $before = $this->count($table, $day);
+        $kept = $this->kept($table, $columns, $other, $day);
+        $keep = array_values(array_diff($columns, array_keys($other)));
+
+        $rest = [];
+        foreach ($this->connection->fetchAllAssociative(sprintf('SELECT %s, SUM(hits) AS hits FROM %s WHERE day = :day%s', self::list([...$keep, "'' AS none"]), $table, $keep === [] ? '' : ' GROUP BY ' . self::list($keep)), [
+            'day' => $day,
+        ]) as $row) {
+            unset($row['none']);
+            $rest[self::key($row, $keep)] = $row;
+        }
+
+        foreach ($kept as $row) {
+            $key = self::key($row, $keep);
+            if (isset($rest[$key])) {
+                $rest[$key]['hits'] = self::int($rest[$key]['hits'] ?? null) - self::int($row['hits'] ?? null);
+            }
+        }
+
+        $this->connection->executeStatement(sprintf('DELETE FROM %s WHERE day = :day', $table), [
+            'day' => $day,
+        ]);
+        $rows = $kept;
+        foreach ($rest as $row) {
+            if (self::int($row['hits'] ?? null) > 0) {
+                $rows[] = $other + $row;
+            }
+        }
+
+        foreach ($rows as $row) {
+            $values = [
+                'day' => $day,
+                'hits' => self::int($row['hits'] ?? null),
+            ];
+            foreach ($columns as $column) {
+                $values[$column] = $column === 'is_entry' ? self::int($row[$column] ?? null) === 1 : $row[$column] ?? '';
+            }
+            $this->connection->insert($table, $values, [
+                'is_entry' => ParameterType::BOOLEAN,
+            ]);
+        }
+
+        return $before - count($rows);
+    }
+
+    /**
+     * The rows of a day whose values have more hits in the window than the
+     * first one that is too many. Of values that are all as rare, none is
+     * better than another: a flood of values sent once goes as a whole.
+     *
+     * @param list<string> $columns
+     * @param array<string, string> $other
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function kept(string $table, array $columns, array $other, string $day): array
+    {
+        $condition = implode(' AND ', array_map(static fn (string $column): string => sprintf('w.%1$s = d.%1$s', $column), $columns));
+        // An "other" row of an earlier run is added up again.
+        $marker = array_search(TopRows::OTHER, $other, true);
+        $ranked = sprintf(
+            'FROM %1$s d JOIN (SELECT %2$s, SUM(hits) AS total FROM %1$s WHERE day >= :from AND day <= :day GROUP BY %2$s) w ON %3$s WHERE d.day = :day AND d.%4$s <> :other',
+            $table,
+            self::list($columns),
+            $condition,
+            $marker === false ? $columns[0] : $marker
+        );
+        $parameters = [
+            'from' => self::daysBefore($day, self::WINDOW_DAYS - 1),
+            'day' => $day,
+            'other' => TopRows::OTHER,
+        ];
+
+        // Room for the "other" rows, of which there are as many as channels at most.
+        $limit = max(1, $this->maxRows - ($other === [] ? 0 : $this->others($table, array_diff($columns, array_keys($other)), $day)));
+        $tooMany = $this->connection->fetchOne(sprintf('SELECT w.total %s ORDER BY w.total DESC LIMIT 1 OFFSET %d', $ranked, $limit), $parameters);
+
+        return $this->connection->fetchAllAssociative(
+            sprintf('SELECT %s, d.hits %s AND w.total > :total', self::list(array_map(static fn (string $column): string => 'd.' . $column, $columns)), $ranked),
+            $parameters + [
+                'total' => self::int($tooMany),
+            ],
+            [
+                'total' => ParameterType::INTEGER,
+            ]
+        );
+    }
+
+    /**
+     * How many "other" rows a day can get.
+     *
+     * @param array<int, string> $keep
+     */
+    private function others(string $table, array $keep, string $day): int
+    {
+        return $keep === [] ? 1 : self::int($this->connection->fetchOne(sprintf('SELECT COUNT(*) FROM (SELECT DISTINCT %s FROM %s WHERE day = :day) o', self::list($keep), $table), [
+            'day' => $day,
+        ]));
+    }
+
+    private function count(string $table, string $day): int
+    {
+        return self::int($this->connection->fetchOne(sprintf('SELECT COUNT(*) FROM %s WHERE day = :day', $table), [
+            'day' => $day,
+        ]));
+    }
+
+    /**
+     * The aggregate tables keyed by values a visitor sends: their columns, and
+     * the values of an "other" row. The columns that are not among those keep
+     * theirs.
+     *
+     * @return array<string, array{non-empty-list<string>, array<string, string>}>
      */
     private function tables(): array
     {
         return [
-            $this->tables->pages(),
-            $this->tables->sources(),
-            $this->tables->transitions(),
-            $this->tables->search(),
-            $this->tables->aliases(),
-            $this->tables->notFound(),
+            $this->tables->pages() => [['path', 'is_entry'], [
+                'path' => TopRows::OTHER,
+            ]],
+            $this->tables->sources() => [['path', 'channel', 'source', 'campaign'], [
+                'path' => '',
+                'source' => TopRows::OTHER,
+                'campaign' => '',
+            ]],
+            $this->tables->transitions() => [['from_path', 'to_path'], [
+                'from_path' => TopRows::OTHER,
+                'to_path' => TopRows::OTHER,
+            ]],
+            $this->tables->search() => [['term'], [
+                'term' => TopRows::OTHER,
+            ]],
+            $this->tables->aliases() => [['via', 'path', 'channel', 'source'], [
+                'path' => '',
+                'source' => TopRows::OTHER,
+            ]],
+            $this->tables->notFound() => [['path', 'ref'], [
+                'path' => TopRows::OTHER,
+                'ref' => '',
+            ]],
         ];
+    }
+
+    private static function daysBefore(string $day, int $days): string
+    {
+        return (new DateTimeImmutable($day, new DateTimeZone('UTC')))
+            ->modify(sprintf('-%d days', $days))
+            ->format('Y-m-d');
+    }
+
+    /**
+     * @param array<array-key, string> $columns
+     */
+    private static function list(array $columns): string
+    {
+        return implode(', ', $columns);
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param list<string> $columns
+     */
+    private static function key(array $row, array $columns): string
+    {
+        return implode("\0", array_map(static fn (string $column): string => is_scalar($row[$column] ?? null) ? (string) $row[$column] : '', $columns));
+    }
+
+    private static function int(mixed $value): int
+    {
+        return is_numeric($value) || is_bool($value) ? (int) $value : 0;
     }
 }

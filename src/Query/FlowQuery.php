@@ -24,7 +24,8 @@ final readonly class FlowQuery
     }
 
     /**
-     * Moves to or from one of the paths.
+     * Moves to or from one of the paths: the most frequent, and the others as
+     * one move from, and one to, TopRows::OTHER.
      *
      * @param list<string> $paths the stored paths of a page, one per language
      *
@@ -34,8 +35,9 @@ final readonly class FlowQuery
     {
         $rows = $this->connection->fetchAllAssociative(
             sprintf(
-                'SELECT from_path, to_path, SUM(hits) AS hits FROM %s WHERE day >= :from AND day <= :to AND (from_path IN (:paths) OR to_path IN (:paths)) GROUP BY from_path, to_path',
+                'SELECT from_path, to_path, SUM(hits) AS hits FROM %s WHERE day >= :from AND day <= :to AND (from_path IN (:paths) OR to_path IN (:paths)) GROUP BY from_path, to_path ORDER BY SUM(hits) DESC, from_path, to_path LIMIT %d',
                 $this->tables->transitions(),
+                TopRows::LIMIT,
             ),
             [
                 'from' => $range->from,
@@ -59,12 +61,57 @@ final readonly class FlowQuery
             }
         }
 
-        return $moves;
+        return count($rows) < TopRows::LIMIT ? $moves : [...$moves, ...$this->rest($range, $paths, $moves)];
     }
 
     /**
-     * Moves to a path prefix or below it (`/de`, `/de/…`): how visits reach
-     * the pages of a language.
+     * The moves to and from the paths that are not among $moves.
+     *
+     * @param list<string> $paths
+     * @param list<array{from: string, to: string, hits: int}> $moves
+     *
+     * @return list<array{from: string, to: string, hits: int}>
+     */
+    private function rest(DayRange $range, array $paths, array $moves): array
+    {
+        $row = $this->connection->fetchAssociative(
+            sprintf(
+                'SELECT SUM(CASE WHEN from_path NOT IN (:paths) THEN hits ELSE 0 END) AS arrivals, SUM(CASE WHEN to_path NOT IN (:paths) THEN hits ELSE 0 END) AS departures FROM %s WHERE day >= :from AND day <= :to AND (from_path IN (:paths) OR to_path IN (:paths))',
+                $this->tables->transitions(),
+            ),
+            [
+                'from' => $range->from,
+                'to' => $range->to,
+                'paths' => $paths,
+            ],
+            [
+                'paths' => ArrayParameterType::STRING,
+            ],
+        );
+        $arrivals = is_numeric($row['arrivals'] ?? null) ? (int) $row['arrivals'] : 0;
+        $departures = is_numeric($row['departures'] ?? null) ? (int) $row['departures'] : 0;
+        foreach ($moves as $move) {
+            $arrivals -= in_array($move['from'], $paths, true) ? 0 : $move['hits'];
+            $departures -= in_array($move['to'], $paths, true) ? 0 : $move['hits'];
+        }
+
+        return array_values(array_filter([
+            [
+                'from' => TopRows::OTHER,
+                'to' => $paths[0] ?? '',
+                'hits' => $arrivals,
+            ],
+            [
+                'from' => $paths[0] ?? '',
+                'to' => TopRows::OTHER,
+                'hits' => $departures,
+            ],
+        ], static fn (array $move): bool => $move['hits'] > 0));
+    }
+
+    /**
+     * Moves to a path prefix or below it (`/de`, `/de/…`), the most frequent:
+     * how visits reach the pages of a language.
      *
      * @return list<array{from: string, to: string, hits: int}>
      */
@@ -72,8 +119,9 @@ final readonly class FlowQuery
     {
         $rows = $this->connection->fetchAllAssociative(
             sprintf(
-                'SELECT from_path, to_path, SUM(hits) AS hits FROM %s WHERE day >= :from AND day <= :to AND (to_path = :prefix OR to_path LIKE :below) GROUP BY from_path, to_path',
+                'SELECT from_path, to_path, SUM(hits) AS hits FROM %s WHERE day >= :from AND day <= :to AND (to_path = :prefix OR to_path LIKE :below) GROUP BY from_path, to_path ORDER BY SUM(hits) DESC, from_path, to_path LIMIT %d',
                 $this->tables->transitions(),
+                TopRows::LIMIT,
             ),
             [
                 'from' => $range->from,

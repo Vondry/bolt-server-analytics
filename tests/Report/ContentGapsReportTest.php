@@ -120,7 +120,7 @@ final class ContentGapsReportTest extends TestCase
             [
                 'term' => 'vstupenky',
                 'searches' => 12,
-                'previous' => 4,
+                'previous' => 0,
                 'redacted' => false,
             ],
             [
@@ -170,5 +170,19 @@ final class ContentGapsReportTest extends TestCase
         return $this->pipeline->contentGapsReport(new FakePageCatalog('en', ['en'], [
             '/page/about' => 'About us',
         ]));
+    }
+
+    /**
+     * One search before is one visitor: the change must not tell.
+     */
+    public function testCountsBeforeBelowTheThresholdAreNew(): void
+    {
+        $this->pipeline->search('2026-11-05', 'ubytování', 1);
+        $this->pipeline->search('2026-11-11', 'ubytování', 6);
+        $this->pipeline->notFound('2026-11-05', '/old', 1, '/a');
+        $this->pipeline->notFound('2026-11-11', '/old', 6, '/a');
+
+        self::assertSame([0], array_column($this->report()->searches('2026-11-07', '2026-11-13', 5)['rows'], 'previous'));
+        self::assertSame([0], array_column($this->report()->brokenLinks('2026-11-07', '2026-11-13', 5)['rows'], 'previous'));
     }
 }

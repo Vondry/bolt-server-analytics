@@ -210,13 +210,12 @@
         var current = ++request;
         var params = Object.assign({ from: range.from, to: range.to }, window.raComparison ? window.raComparison(range) : {});
         window.raLoading(root, window.raFetch(config.botsUrl + '?' + new URLSearchParams(params))
-            .then(function (response) {
-                return response.json().then(function (body) {
-                    if (!response.ok) { throw new Error(body && body.message ? body.message : ''); }
-                    return body;
-                });
+            .then(window.raJson)
+            .then(function (body) {
+                if (current !== request) { return; }
+                render(body);
+                window.raSince(root, body);
             })
-            .then(function (body) { if (current === request) { render(body); } })
             .catch(function (error) {
                 if (current !== request) { return; }
                 var list = root.querySelector('[data-ra-list]');

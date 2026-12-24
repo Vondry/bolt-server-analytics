@@ -263,4 +263,34 @@ final class SourcesReportTest extends TestCase
             '/page/program' => 'Program',
         ]));
     }
+
+    public function testVisitsBeforeBelowTheThresholdAreNew(): void
+    {
+        $this->pipeline->sources('2026-11-05', '/', 1, 'referral', 'partner.example');
+        $this->pipeline->sources('2026-11-11', '/', 6, 'referral', 'partner.example');
+
+        $report = $this->pipeline->sourcesReport()
+            ->sources('2026-11-07', '2026-11-13', 5);
+
+        self::assertSame([['partner.example', 6, 0]], array_map(static fn (array $row): array => [$row['source'], $row['visits'], $row['previous']], $report['rows']));
+        self::assertSame(1, $report['channels'][0]['previous'], 'A channel is no single visitor.');
+    }
+
+    /**
+     * Three years of a day each: only the campaigns that are listed get a series.
+     */
+    public function testOnlyTheListedCampaignsAreReadByDay(): void
+    {
+        for ($index = 1; $index <= 60; ++$index) {
+            $this->pipeline->sources('2026-11-10', '/', $index, 'campaign', 'x', sprintf('campaign %02d', $index));
+        }
+
+        $report = $this->pipeline->sourcesReport()
+            ->campaigns('2023-11-13', '2026-11-12', 5);
+
+        self::assertCount(50, $report['rows']);
+        self::assertSame(['campaign 60', 60, '2026-11-10', '2026-11-10'], [$report['rows'][0]['campaign'], $report['rows'][0]['visits'], $report['rows'][0]['first'], $report['rows'][0]['last']]);
+        self::assertSame(60, array_sum($report['rows'][0]['series']));
+        self::assertSame('campaign 11', $report['rows'][49]['campaign']);
+    }
 }

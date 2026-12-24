@@ -70,7 +70,7 @@ final class TrendWidgetTest extends TestCase
             'metric' => 'entries',
             'rollup' => true,
         ], json_decode(html_entity_decode($matches[1]), true));
-        self::assertStringContainsString('<span id="ra-api" hidden data-header="X-CSRF-Token" data-token="token-for-request_analytics_api"></span>', $html, 'the token every request of its script sends');
+        self::assertStringContainsString('<span id="ra-api" hidden data-header="X-CSRF-Token" data-token="token-for-request_analytics_api" data-base=""', $html, 'the token every request of its script sends');
         self::assertStringContainsString('<script>', $html);
         self::assertStringContainsString('title="Arrivals from outside the site (search, links, typed address). Moving between its pages is not counted again.">Visits</span>', $html, 'the configured metric is named, with what it counts');
     }

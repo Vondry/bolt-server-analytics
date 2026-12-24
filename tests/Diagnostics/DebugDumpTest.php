@@ -90,8 +90,8 @@ final class DebugDumpTest extends TestCase
         }
 
         $record = $this->record();
-        self::assertSame('https://rockfest-kurim.cz/unsubscribe/***?token=***&password=***&api_key=***&utm_source=newsletter&email=(redacted)&page=2', $record['url']);
-        self::assertSame('https://mail.example.com/reset/***?code=***&to=(redacted)', $this->field('headers', 'Referer'));
+        self::assertSame('https://rockfest-kurim.cz/unsubscribe/***?token=***&password=***&api_key=***&utm_source=newsletter&email=***&page=***', $record['url']);
+        self::assertSame('https://mail.example.com/reset/***?code=***&to=***', $this->field('headers', 'Referer'));
         self::assertSame(['(sent)', '(sent)'], [$this->field('headers', 'Signature-Input'), $this->field('headers', 'Signature')]);
         self::assertArrayNotHasKey('Cookie', $this->section('headers'));
         self::assertArrayNotHasKey('X-Forwarded-For', $this->section('headers'));
@@ -261,13 +261,17 @@ final class DebugDumpTest extends TestCase
      */
     public static function urls(): iterable
     {
-        yield 'plain' => ['https://example.com/program?page=2', 'https://example.com/program?page=2'];
+        yield 'plain' => ['https://example.com/program?utm_source=seznam', 'https://example.com/program?utm_source=seznam'];
         yield 'numeric ids stay' => ['https://example.com/product/12345', 'https://example.com/product/12345'];
         yield 'slug stays' => ['https://example.com/rock-fest-2026-program', 'https://example.com/rock-fest-2026-program'];
         yield 'uuid' => ['https://example.com/confirm/550e8400-e29b-41d4-a716-446655440000', 'https://example.com/confirm/***'];
         yield 'jwt' => ['https://example.com/login/eyJhbGciOi.eyJzdWIiOiIx.SflKxwRJSM', 'https://example.com/login/***'];
-        yield 'secret words' => ['https://example.com/?access_token=a&reset-code=b&sid=c&keyword=rock', 'https://example.com/?access_token=***&reset-code=***&sid=***&keyword=rock'];
+        yield 'secret words' => ['https://example.com/?access_token=a&reset-code=b&sid=c&keyword=rock', 'https://example.com/?access_token=***&reset-code=***&sid=***&keyword=***'];
         yield 'e-mail in the path' => ['https://example.com/u/jane%40example.com', 'https://example.com/u/(redacted)'];
+        yield 'names in one word' => ['https://example.com/cb?accessToken=abc&resetToken=x&sessionId=1234&jwt=eyJhbGciOi', 'https://example.com/cb?accessToken=***&resetToken=***&sessionId=***&jwt=***'];
+        yield 'any other name' => ['https://example.com/?x=eyJhbGciOi.eyJzdWIiOiIx.SflKxwRJSM&invite=1&q=rock', 'https://example.com/?x=***&invite=***&q=rock'];
+        yield 'token in a value that is read' => ['https://example.com/?utm_campaign=aB3dE5fG7hJ9kL1mN3pQ&q=jane%40example.com', 'https://example.com/?utm_campaign=***&q=(redacted)'];
+        yield 'token as the name' => ['https://example.com/?aB3dE5fG7hJ9kL1mN3pQ', 'https://example.com/?***'];
         yield 'no fragment' => ['https://example.com/a#secret', 'https://example.com/a'];
         yield 'relative' => ['/a?token=x', '/a?token=***'];
     }
@@ -275,7 +279,7 @@ final class DebugDumpTest extends TestCase
     #[DataProvider('urls')]
     public function testUrlWithoutSecrets(string $url, string $expected): void
     {
-        self::assertSame($expected, DebugDump::url($url));
+        self::assertSame($expected, DebugDump::url($url, ['q', 'ra_via']));
     }
 
     private function dumpOn(): void
@@ -331,5 +335,44 @@ final class DebugDumpTest extends TestCase
     private function field(string $section, string $key): mixed
     {
         return $this->section($section)[$key] ?? null;
+    }
+
+    /**
+     * The signal counts for every request of the visitor, also for one that is not a page view.
+     */
+    #[DataProvider('skipped')]
+    #[DataProvider('neverClassified')]
+    public function testOptOutIsRespectedWhateverTheRequest(Request $request, int $status, string $reason = ''): void
+    {
+        $this->project->configure([
+            'exclude_paths' => ['^/files/'],
+            'debug' => [
+                'dump' => true,
+                'until' => '2026-11-13 12:00',
+            ],
+        ]);
+        $request->headers->set('DNT', '1');
+        $request->headers->set('Referer', 'https://rockfest-kurim.cz/clinic/therapy');
+        $request->server->set('REQUEST_URI', $request->getPathInfo() . '?q=depression');
+        $request->query->set('q', 'depression');
+
+        $this->terminate($request, $status);
+
+        self::assertSame(['DNT' => '1'], $this->section('headers'));
+        self::assertStringNotContainsString('depression', (string) file_get_contents($this->dump()->file()));
+        self::assertStringNotContainsString('therapy', (string) file_get_contents($this->dump()->file()));
+    }
+
+    /**
+     * @return iterable<string, array{Request, int}>
+     */
+    public static function neverClassified(): iterable
+    {
+        yield 'bot' => [Requests::browser(self::SITE . '/program', [
+            'User-Agent' => Requests::GOOGLEBOT,
+        ]), 200];
+        $async = Requests::browser(self::SITE . '/program');
+        RequestZone::setToRequest($async, RequestZone::ASYNC);
+        yield 'not a frontend page' => [$async, 200];
     }
 }

@@ -6,6 +6,7 @@ namespace TomVondracek\RequestAnalytics\Collector;
 
 use Symfony\Component\HttpFoundation\HeaderBag;
 use Symfony\Component\HttpFoundation\Request;
+use Throwable;
 use TomVondracek\RequestAnalytics\Config\ConfigLoader;
 use TomVondracek\RequestAnalytics\Config\RequestAnalyticsConfig;
 use TomVondracek\RequestAnalytics\SiteTime;
@@ -106,10 +107,6 @@ final readonly class HitClassifier
 
         $path = Normalizer::path($request->getPathInfo(), $config->routeTemplates);
         $optOut = self::isOptOut($request->headers, $config);
-        if ($trace !== null) {
-            $trace->optOut = $optOut;
-        }
-
         if ($optOut && $config->optOutMode === RequestAnalyticsConfig::OPT_OUT_SKIP) {
             $trace?->skip(ClassificationTrace::OPT_OUT_SKIP);
 
@@ -172,10 +169,6 @@ final readonly class HitClassifier
         $via = mb_substr($request->getHost(), 0, 255);
 
         if (self::isOptOut($request->headers, $config)) {
-            if ($trace !== null) {
-                $trace->optOut = true;
-            }
-
             if ($config->optOutMode === RequestAnalyticsConfig::OPT_OUT_SKIP) {
                 $trace?->skip(ClassificationTrace::OPT_OUT_SKIP);
 
@@ -370,6 +363,20 @@ final readonly class HitClassifier
         $cacheControl = mb_strtolower((string) $headers->get('Cache-Control'));
 
         return str_contains($cacheControl, 'max-age=0') || str_contains($cacheControl, 'no-cache');
+    }
+
+    /**
+     * Tells the debug dump about an opt-out before anything else is decided:
+     * the signal counts for every request, also for one that is not counted.
+     * When the config cannot say whether to respect it, it is respected.
+     */
+    public function markOptOut(Request $request, ClassificationTrace $trace): void
+    {
+        try {
+            $trace->optOut = self::isOptOut($request->headers, $this->configLoader->load());
+        } catch (Throwable) {
+            $trace->optOut = $request->headers->has('Sec-GPC') || $request->headers->has('DNT');
+        }
     }
 
     private static function isOptOut(HeaderBag $headers, RequestAnalyticsConfig $config): bool

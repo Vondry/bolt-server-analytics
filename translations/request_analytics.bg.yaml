@@ -161,6 +161,8 @@
 
 # API
 'The CSRF token is not valid. Reload the page.': 'CSRF токенът не е валиден. Презаредете страницата.'
+'Your session has expired. Reload the page.': 'Сесията ви изтече. Презаредете страницата.'
+'Details since %date%; of the days before, only the totals are kept.': 'Подробности от %date%; за предишните дни се пазят само общите стойности.'
 'The Request Analytics tables are missing. Run %commands%.': 'Липсват таблиците на Request Analytics. Изпълнете %commands%.'
 'Request Analytics failed; see the log for details.': 'Request Analytics се провали; вижте лога за подробности.'
 'Change of the share against the period compared with; the tick on a bar is the share then.': 'Промяна на дела спрямо сравнявания период; чертичката на лентата е тогавашният дял.'

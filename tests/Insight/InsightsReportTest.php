@@ -132,40 +132,41 @@ final class InsightsReportTest extends TestCase
     }
 
     /**
-     * The menu item asks on every backend page: from the cache, without
-     * reading the statistics, until the analytics page computes them again.
+     * The menu item is on every backend page. Computing there would take every page down with it
+     * when it needs too much memory, which no `catch` can prevent: it only reads a number.
      */
-    public function testTheMenuReadsTheFixesFromTheCache(): void
+    public function testTheMenuNeverComputesInsights(): void
     {
         $rule = self::rule([self::insight('fix-a', Insight::KIND_FIX, 70), self::insight('fix-b', Insight::KIND_FIX, 60)]);
         $report = $this->report([$rule]);
 
-        self::assertSame(2, $report->fixes('example.com'));
-        $this->data->lastRollupAt = null;
-        $this->data->failure = new RuntimeException('Not to be read.');
-
-        self::assertSame(2, $report->fixes('example.com'), 'from the cache, no statistics read');
-
-        $this->data->failure = null;
+        self::assertSame(0, $report->fixes(), 'nothing known yet');
+        self::assertSame(0, $rule->runs);
+        self::assertSame([], $this->data->reads);
 
         $report->result('example.com');
-        self::assertSame(0, $report->fixes('example.com'), 'the page renewed it');
+        self::assertSame(2, $report->fixes(), 'the page has computed it');
+        self::assertSame(1, $rule->runs);
     }
 
     /**
-     * A failure (the database cannot be reached) is not tried again on every
-     * backend page.
+     * After a rollup the number is up to date without anybody opening the page.
      */
-    public function testAFailureOfTheMenuIsRememberedForAWhile(): void
+    public function testARollupRefreshesTheNumberForTheMenu(): void
     {
         $rule = self::rule([self::insight('fix-a', Insight::KIND_FIX, 70), self::insight('fix-b', Insight::KIND_FIX, 60)]);
-        $this->data->failure = new RuntimeException('Connection timed out');
         $report = $this->report([$rule]);
 
-        self::assertSame(0, $report->fixes('example.com'));
-        $this->data->failure = null;
-        self::assertSame(0, $report->fixes('example.com'), 'not tried again at once');
-        self::assertSame(0, $rule->runs);
+        $report->refresh('example.com');
+        self::assertSame(2, $report->fixes());
+
+        // From cron there is no host: the one of the last request counts on.
+        $report->refresh();
+        self::assertSame(1, $rule->runs, 'the same insights, from the cache');
+
+        $this->data->failure = new RuntimeException('Connection timed out');
+        $report->refresh('example.com');
+        self::assertSame(2, $report->fixes(), 'a failure keeps the last number');
     }
 
     /**

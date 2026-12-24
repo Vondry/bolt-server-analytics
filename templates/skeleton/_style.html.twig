@@ -21,13 +21,23 @@
     `window.raIcon(name, colour)` gives an icon of the page's sprite
     (skeleton/_icons, included once by the analytics page), in that colour.
 
-    `window.raSitePath(path)` says whether a stored path may become a link.
+    `window.raSiteUrl(path)` gives the link to a stored path, or '' when it may
+    not become one; a site below a directory gets the directory in front.
+
+    `window.raJson(response)` gives the data of an answer to raFetch(). It
+    fails with the message of the extension, or with an empty one, and the card
+    then shows its own: never with an error of the JSON parser, as when the
+    session has expired and the answer is the login page.
+
+    `window.raSince(card, data)` says on a card from which day on it knows
+    details, when the period begins before it (`detailsFrom`).
 
     `window.raFetch(url, options)` is how every card asks the extension's
     endpoints: with the cookie of the session and its token in a header
     (`#ra-api`), which the endpoints require. Nothing else gets an answer.
 #}
-<span id="ra-api" hidden data-header="{{ constant('TomVondracek\\RequestAnalytics\\Controller\\ApiController::CSRF_HEADER') }}" data-token="{{ csrf_token(constant('TomVondracek\\RequestAnalytics\\Controller\\ApiController::CSRF_TOKEN_ID')) }}"></span>
+{% set domain = 'request_analytics' %}
+<span id="ra-api" hidden data-header="{{ constant('TomVondracek\\RequestAnalytics\\Controller\\ApiController::CSRF_HEADER') }}" data-token="{{ csrf_token(constant('TomVondracek\\RequestAnalytics\\Controller\\ApiController::CSRF_TOKEN_ID')) }}" data-base="{{ app.request.baseUrl|default('') }}" data-expired="{{ 'Your session has expired. Reload the page.'|trans({}, domain) }}" data-since="{{ 'Details since %date%; of the days before, only the totals are kept.'|trans({}, domain) }}"></span>
 <style{% if nonce.style %} nonce="{{ nonce.style }}"{% endif %}>
     .ra-skeleton {
         display: block; position: relative; overflow: hidden; border-radius: 4px;
@@ -117,10 +127,40 @@
         return fetch(url, init);
     };
 
+    window.raJson = window.raJson || function (response) {
+        if (response.redirected) {
+            var api = document.getElementById('ra-api');
+            return Promise.reject(new Error(api ? api.dataset.expired : ''));
+        }
+        return response.json().catch(function () { throw new Error(''); }).then(function (body) {
+            if (!response.ok) { throw new Error(body && body.message ? body.message : ''); }
+            return body;
+        });
+    };
+
     // A path of this site, safe as a link: `/…`, but not `//…` or `/\…`
     // (another site to a browser), whatever the statistics hold.
-    window.raSitePath = window.raSitePath || function (path) {
-        return typeof path === 'string' && /^\/(?![\/\\])/.test(path);
+    window.raSiteUrl = window.raSiteUrl || function (path) {
+        var api = document.getElementById('ra-api');
+        return typeof path === 'string' && /^\/(?![\/\\])/.test(path) ? (api ? api.dataset.base : '') + path : '';
+    };
+
+    window.raSince = window.raSince || function (card, data) {
+        var note = card.querySelector('[data-ra-details-since]');
+        if (!data.detailsFrom) {
+            if (note) { note.remove(); }
+            return;
+        }
+        if (!note) {
+            note = document.createElement('p');
+            note.className = 'text-muted small';
+            note.setAttribute('data-ra-details-since', '');
+            (card.querySelector('.card-body') || card).prepend(note);
+        }
+        var api = document.getElementById('ra-api');
+        var localized = document.querySelector('[data-ra-locale]');
+        var date = new Date(data.detailsFrom + 'T12:00:00').toLocaleDateString((localized && localized.dataset.raLocale) || undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+        note.textContent = (api ? api.dataset.since : '%date%').replace('%date%', date);
     };
 
     window.raIcon = window.raIcon || function (name, colour) {

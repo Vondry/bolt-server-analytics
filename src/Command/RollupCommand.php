@@ -12,6 +12,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 use TomVondracek\RequestAnalytics\Aggregation\RollupResult;
 use TomVondracek\RequestAnalytics\Aggregation\RollupService;
+use TomVondracek\RequestAnalytics\Insight\InsightsReport;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 
 /**
@@ -26,6 +27,7 @@ final class RollupCommand extends Command
     public function __construct(
         private readonly RollupService $rollupService,
         private readonly AnalyticsDatabase $database,
+        private readonly InsightsReport $insightsReport,
     ) {
         parent::__construct();
     }
@@ -53,6 +55,9 @@ final class RollupCommand extends Command
 
             return Command::SUCCESS;
         }
+
+        // For the menu item of the backend.
+        $this->insightsReport->refresh();
 
         $io->success(sprintf('%d rows aggregated in %d ms, %d pending.', $result->processed, $result->durationMs, $result->pending));
 

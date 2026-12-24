@@ -204,12 +204,22 @@ final class InsightContext
     }
 
     /**
+     * @return list<array{path: string, hits: int, internal: int, external: int, days: int}>
+     */
+    public function missingPages(DayRange $range): array
+    {
+        /** @var list<array{path: string, hits: int, internal: int, external: int, days: int}> */
+        return $this->memo('missingPages', $range, fn (): array => $this->data->missingPages($range));
+    }
+
+    /**
+     * @param list<string> $paths
+     *
      * @return list<array{path: string, ref: string, hits: int}>
      */
-    public function notFound(DayRange $range): array
+    public function referers(DayRange $range, array $paths): array
     {
-        /** @var list<array{path: string, ref: string, hits: int}> */
-        return $this->memo('notFound', $range, fn (): array => $this->data->notFound($range));
+        return $this->data->referers($range, $paths);
     }
 
     /**

@@ -161,6 +161,8 @@
 
 # API
 'The CSRF token is not valid. Reload the page.': 'Недійсний CSRF-токен. Перезавантажте сторінку.'
+'Your session has expired. Reload the page.': 'Ваш сеанс завершився. Перезавантажте сторінку.'
+'Details since %date%; of the days before, only the totals are kept.': 'Подробиці з %date%; за попередні дні зберігаються лише підсумки.'
 'The Request Analytics tables are missing. Run %commands%.': 'Відсутні таблиці Request Analytics. Виконайте %commands%.'
 'Request Analytics failed; see the log for details.': 'Помилка Request Analytics; подробиці в журналі.'
 'Change of the share against the period compared with; the tick on a bar is the share then.': 'Зміна частки порівняно з періодом порівняння; позначка на смузі — частка в той період.'

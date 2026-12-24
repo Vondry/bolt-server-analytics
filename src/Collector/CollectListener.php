@@ -77,6 +77,10 @@ final readonly class CollectListener
             return;
         }
 
+        if ($trace instanceof ClassificationTrace) {
+            $this->classifier->markOptOut($request, $trace);
+        }
+
         $hit = null;
         $collected = false;
 

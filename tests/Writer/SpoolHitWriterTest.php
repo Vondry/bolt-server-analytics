@@ -243,4 +243,34 @@ final class SpoolHitWriterTest extends TestCase
     {
         return new Hit('2026-11-13', 10, Hit::KIND_PAGEVIEW, '/program', 'mobile', 'safari', 'ios', 'cs', 'social', 'facebook', '', true);
     }
+
+    /**
+     * The file of the hour counts too while it grows, not only when the next one starts.
+     */
+    public function testAGrowingFileIsStoppedAtTheLimit(): void
+    {
+        $this->project->configure([
+            'collector' => [
+                'max_spool_mb' => 1,
+            ],
+        ]);
+        $writer = new SpoolHitWriter($this->project->configLoader(), checkEvery: 128 * 1024);
+        $hit = new Hit('2026-11-13', 10, Hit::KIND_PAGEVIEW, '/' . str_repeat('long-', 40));
+
+        $written = 0;
+        try {
+            for (; $written < 8000; ++$written) {
+                $writer->write($hit);
+            }
+            self::fail('The writer never stopped.');
+        } catch (RuntimeException $exception) {
+            self::assertStringContainsString('max_spool_mb', $exception->getMessage());
+        }
+
+        clearstatcache();
+        $size = filesize($this->project->spoolDir() . '/2026111310.ndjson');
+        self::assertGreaterThan(900 * 1024, $size);
+        self::assertLessThan(1300 * 1024, $size);
+        self::assertGreaterThan(1000, $written);
+    }
 }

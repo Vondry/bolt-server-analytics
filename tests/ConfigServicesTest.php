@@ -82,6 +82,7 @@ use TomVondracek\RequestAnalytics\Report\BoltPageCatalog;
 use TomVondracek\RequestAnalytics\Report\ContentGapsReport;
 use TomVondracek\RequestAnalytics\Report\PageFlowReport;
 use TomVondracek\RequestAnalytics\Report\PagesReport;
+use TomVondracek\RequestAnalytics\Report\PublishedRecords;
 use TomVondracek\RequestAnalytics\Report\SourcesReport;
 use TomVondracek\RequestAnalytics\Report\SummaryReport;
 use TomVondracek\RequestAnalytics\Report\TrafficReport;
@@ -405,17 +406,17 @@ final class ConfigServicesTest extends TestCase
             'the alias listener runs before every response: it classifies nothing'
         );
         self::assertSame(
-            [ConfigLoader::class, Throttle::class, FailureReporter::class, 'closure of ' . RollupService::class, 'closure of ' . AnalyticsDatabase::class, 'prod', 'bool'],
+            [ConfigLoader::class, Throttle::class, FailureReporter::class, 'closure of ' . RollupService::class, 'closure of ' . AnalyticsDatabase::class, 'closure of ' . InsightsReport::class, 'prod', 'bool'],
             self::arguments($container, VisitRollupListener::class),
             'runs after every response: the rollup and its database are only built when one is due'
         );
         self::assertSame(
-            [ConfigLoader::class, FailureReporter::class, 'closure of ' . RollupService::class, 'closure of ' . AnalyticsDatabase::class],
+            [ConfigLoader::class, FailureReporter::class, 'closure of ' . RollupService::class, 'closure of ' . AnalyticsDatabase::class, 'closure of ' . InsightsReport::class],
             self::arguments($container, RollupUrlListener::class),
             'runs before every response: the rollup and its database are only built for its URL'
         );
         self::assertSame(
-            [Config::class, ConfigLoader::class, TrendQuery::class, BreakdownQuery::class, PagesReport::class, SourcesReport::class, SummaryReport::class, ContentGapsReport::class, PageFlowReport::class, TrafficReport::class, RollupService::class, AnalyticsDatabase::class, CsrfTokenManagerInterface::class, LoggerInterface::class, TranslatorInterface::class, StatisticsEraser::class, TokenStorageInterface::class],
+            [Config::class, ConfigLoader::class, TrendQuery::class, BreakdownQuery::class, PagesReport::class, SourcesReport::class, SummaryReport::class, ContentGapsReport::class, PageFlowReport::class, TrafficReport::class, RollupService::class, AnalyticsDatabase::class, CsrfTokenManagerInterface::class, LoggerInterface::class, TranslatorInterface::class, StatisticsEraser::class, TokenStorageInterface::class, InsightsReport::class],
             self::arguments($container, ApiController::class)
         );
         self::assertSame(
@@ -440,8 +441,12 @@ final class ConfigServicesTest extends TestCase
         self::assertTrue($container->getDefinition(AnalyticsVoter::class)->hasTag('security.voter'), 'Symfony asks it');
 
         self::assertSame(
-            [Config::class, ContentRepository::class, ContentExtension::class, CacheInterface::class, LoggerInterface::class, 'en', ['en', 'nl']],
-            array_map(static fn (mixed $argument): mixed => $argument instanceof Reference ? (string) $argument : $argument, array_values($container->getDefinition(BoltPageCatalog::class)->getArguments())),
+            [Config::class, PublishedRecords::class, ContentExtension::class, CacheInterface::class, LoggerInterface::class, UrlGeneratorInterface::class, 'en', ['en', 'nl']],
+            array_map(static fn (mixed $argument): mixed => match (true) {
+                $argument instanceof Reference => (string) $argument,
+                $argument instanceof Definition => $argument->getClass(),
+                default => $argument,
+            }, array_values($container->getDefinition(BoltPageCatalog::class)->getArguments())),
             'the pages of the site come from Bolt; the languages from its parameters'
         );
 

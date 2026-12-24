@@ -346,13 +346,28 @@ final class ChannelResolver
 
         $fullHost = mb_rtrim(mb_strtolower($parts['host']), '.');
         if ($fullHost === $request->getHost() || $config->isOwnHost($fullHost)) {
-            return new Channel(Channel::INTERNAL, '', '', Normalizer::path($parts['path'] ?? '/', $config->routeTemplates));
+            return new Channel(Channel::INTERNAL, '', '', Normalizer::path(self::withoutBase($parts['path'] ?? '/', $request), $config->routeTemplates));
         }
 
         // No host name (Normalizer::host() gives ''): nothing to say where the visit came from.
         $host = Normalizer::label(Normalizer::host($fullHost));
 
         return $host === '' ? null : self::fromHost($host);
+    }
+
+    /**
+     * The path as getPathInfo() gives it for a request: without the directory
+     * of a site at `https://example.com/web/`, and without `/index.php`.
+     */
+    private static function withoutBase(string $path, Request $request): string
+    {
+        foreach ([$request->getBaseUrl(), $request->getBasePath()] as $base) {
+            if ($base !== '' && ($path === $base || str_starts_with($path, $base . '/'))) {
+                return '/' . mb_ltrim(mb_substr($path, mb_strlen($base)), '/');
+            }
+        }
+
+        return $path;
     }
 
     /**

@@ -29,10 +29,10 @@ use TomVondracek\RequestAnalytics\SiteTime;
  * rollup: the insights never look at today. It holds only the aggregated
  * numbers that are in the database anyway. Insights are not logged.
  *
- * The menu item, on every backend page, only asks how many insights ask for a
- * fix (fixes()): kept in the cache for an hour, so a backend page neither
- * reads the statistics nor computes insights, also when their database cannot
- * be reached.
+ * The menu item, on every backend page, only reads how many insights ask for
+ * a fix (fixes()). That number is stored when somebody computes them: the
+ * analytics page, and every rollup. The menu never does: running out of memory
+ * or time cannot be caught, and would take down every backend page.
  */
 final readonly class InsightsReport
 {
@@ -43,15 +43,12 @@ final readonly class InsightsReport
 
     private const CACHE_PREFIX = 'request_analytics.insights.';
     private const CACHE_SECONDS = 86_400;
-    private const FIXES_CACHE_PREFIX = 'request_analytics.insight_fixes.';
+    private const FIXES_KEY = 'request_analytics.insight_fixes_v2';
 
     /**
-     * How long the menu item keeps the number of fixes; after a failure only
-     * FIXES_RETRY_SECONDS, so it is tried again soon, but not on every page.
+     * How long the menu item keeps the number of fixes when nobody renews it.
      */
-    private const FIXES_CACHE_SECONDS = 3600;
-
-    private const FIXES_RETRY_SECONDS = 300;
+    private const FIXES_SECONDS = 2 * 86_400;
 
     /**
      * Changes when an Insight changes shape, so a cached one is not read back.
@@ -107,44 +104,74 @@ final readonly class InsightsReport
         }
 
         // The menu item follows what the page shows.
-        try {
-            $this->cache->delete($this->fixesKey($host));
-        } catch (Throwable) {
-        }
+        $this->remember($result->fixes(), $host);
 
         return $result;
     }
 
     /**
-     * How many insights ask for a fix, for the menu item on every backend
-     * page: from the cache, computed at most once an hour (and then mostly
-     * from the cache of the insights). 0 when they cannot be computed, and not
-     * logged: the analytics page logs it.
+     * Computes the insights for the menu item, after a rollup: mostly from the
+     * cache, once a day for real. A failure keeps the last number and is not
+     * logged; the analytics page logs it.
      *
-     * @param string $host the host of the request: a Referer from it is this site
+     * @param string $host the host of the request; from cron there is none, and the last one counts
      */
-    public function fixes(string $host = ''): int
+    public function refresh(string $host = ''): void
     {
         try {
-            return $this->cache->get($this->fixesKey($host), function (ItemInterface $item) use ($host): int {
-                $item->expiresAfter(self::FIXES_CACHE_SECONDS);
+            $host = $host === '' ? $this->remembered()['host'] : $host;
+            $this->remember($this->compute($host)->fixes(), $host);
+        } catch (Throwable) {
+        }
+    }
 
-                try {
-                    return $this->compute($host)->fixes();
-                } catch (Throwable) {
-                    $item->expiresAfter(self::FIXES_RETRY_SECONDS);
-
-                    return 0;
-                }
-            });
+    /**
+     * How many insights ask for a fix, for the menu item on every backend
+     * page: only the stored number, 0 without one.
+     */
+    public function fixes(): int
+    {
+        try {
+            return $this->remembered()['fixes'];
         } catch (Throwable) {
             return 0;
         }
     }
 
-    private function fixesKey(string $host): string
+    /**
+     * @return array{fixes: int, host: string}
+     */
+    private function remembered(): array
     {
-        return self::FIXES_CACHE_PREFIX . hash('xxh128', (string) json_encode([self::CACHE_VERSION, $this->siteTime->now()->format('Y-m-d'), Normalizer::host($host)]));
+        $remembered = $this->cache->get(self::FIXES_KEY, static function (ItemInterface $item, bool &$save): ?array {
+            // Nothing stored: answer, but store nothing.
+            $save = false;
+
+            return null;
+        });
+        $fixes = is_array($remembered) ? $remembered['fixes'] ?? null : null;
+        $host = is_array($remembered) ? $remembered['host'] ?? null : null;
+
+        return [
+            'fixes' => is_int($fixes) ? $fixes : 0,
+            'host' => is_string($host) ? $host : '',
+        ];
+    }
+
+    private function remember(int $fixes, string $host): void
+    {
+        try {
+            $this->cache->delete(self::FIXES_KEY);
+            $this->cache->get(self::FIXES_KEY, static function (ItemInterface $item) use ($fixes, $host): array {
+                $item->expiresAfter(self::FIXES_SECONDS);
+
+                return [
+                    'fixes' => $fixes,
+                    'host' => $host,
+                ];
+            });
+        } catch (Throwable) {
+        }
     }
 
     private function compute(string $host): InsightsResult

@@ -201,6 +201,7 @@ final class RollupUrlListenerTest extends TestCase
             $this->pipeline->project->failureReporter($this->logger),
             static fn (): RollupService => throw new RuntimeException('The database password is wrong.'),
             $this->pipeline->analyticsDatabase(...),
+            $this->pipeline->insightsReport(...),
         );
         $event = new RequestEvent(self::createStub(HttpKernelInterface::class), Request::create(self::SITE . self::URL . '?token=' . $this->token), HttpKernelInterface::MAIN_REQUEST);
 
@@ -219,6 +220,7 @@ final class RollupUrlListenerTest extends TestCase
             $this->pipeline->project->failureReporter($this->logger),
             $this->pipeline->rollupService(...),
             $this->pipeline->analyticsDatabase(...),
+            $this->pipeline->insightsReport(...),
         ))($event);
 
         return $event->getResponse();

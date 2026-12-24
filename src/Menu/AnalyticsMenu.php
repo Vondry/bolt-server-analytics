@@ -65,7 +65,7 @@ final readonly class AnalyticsMenu implements ExtensionBackendMenuInterface
         }
 
         $request = $this->requestStack->getCurrentRequest();
-        $alert = $this->insightsReport->fixes($request?->getHost() ?? '') >= self::ALERT_FIXES;
+        $alert = $this->insightsReport->fixes() >= self::ALERT_FIXES;
 
         $menu->addChild(self::NAME, [
             'uri' => $uri,

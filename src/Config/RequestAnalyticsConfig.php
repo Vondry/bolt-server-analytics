@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Config;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use InvalidArgumentException;
 use TomVondracek\RequestAnalytics\Storage\StorageTarget;
 
@@ -454,6 +456,21 @@ final readonly class RequestAnalyticsConfig
     public function rollupOnAdminVisit(): bool
     {
         return $this->aggregationTrigger !== self::TRIGGER_CRON;
+    }
+
+    /**
+     * The first day the detailed tables keep (`privacy.retention_months`):
+     * whole months, so it moves once a month. Null when they keep everything.
+     *
+     * @param string $today Y-m-d, site timezone
+     */
+    public function firstDetailedDay(string $today): ?string
+    {
+        return $this->retentionMonths === 0
+            ? null
+            : (new DateTimeImmutable(mb_substr($today, 0, 8) . '01', new DateTimeZone('UTC')))
+                ->modify(sprintf('-%d months', $this->retentionMonths))
+                ->format('Y-m-d');
     }
 
     /**

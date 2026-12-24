@@ -90,9 +90,14 @@ final readonly class DatabaseInsightData implements InsightData
         return $this->flow->into($range, $prefix);
     }
 
-    public function notFound(DayRange $range): array
+    public function missingPages(DayRange $range): array
     {
-        return $this->gaps->notFound($range);
+        return $this->gaps->missingPages($range);
+    }
+
+    public function referers(DayRange $range, array $paths): array
+    {
+        return $this->gaps->referers($range, $paths);
     }
 
     public function searches(DayRange $range): array

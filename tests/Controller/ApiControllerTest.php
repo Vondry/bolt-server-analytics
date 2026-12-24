@@ -15,7 +15,6 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Session\Session;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
-use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Symfony\Component\Security\Core\User\InMemoryUser;
@@ -24,13 +23,16 @@ use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use TomVondracek\RequestAnalytics\Collector\Hit;
 use TomVondracek\RequestAnalytics\Controller\ApiController;
+use TomVondracek\RequestAnalytics\Report\PageCatalogInterface;
 use TomVondracek\RequestAnalytics\Report\SourcesReport;
 use TomVondracek\RequestAnalytics\Security\AnalyticsVoter;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
+use TomVondracek\RequestAnalytics\Tests\Support\ApiControllers;
 use TomVondracek\RequestAnalytics\Tests\Support\Database;
 use TomVondracek\RequestAnalytics\Tests\Support\FakePageCatalog;
 use TomVondracek\RequestAnalytics\Tests\Support\MemoryLogger;
 use TomVondracek\RequestAnalytics\Tests\Support\Pipeline;
+use TomVondracek\RequestAnalytics\Tests\Support\RouteAttributes;
 use TomVondracek\RequestAnalytics\Tests\Support\Translations;
 
 #[Group('database')]
@@ -56,9 +58,9 @@ final class ApiControllerTest extends TestCase
 
     public function testRoutesAreBelowTheBackendUrlAndNeedTheDashboardPermission(): void
     {
-        $prefix = (new ReflectionClass(ApiController::class))->getAttributes(Route::class)[0]->newInstance();
-        self::assertSame('%bolt.backend_url%/extension/request-analytics/api', $prefix->path);
-        self::assertSame('request_analytics_api_', $prefix->name);
+        $prefix = RouteAttributes::of(new ReflectionClass(ApiController::class));
+        self::assertSame('%bolt.backend_url%/extension/request-analytics/api', $prefix['path']);
+        self::assertSame('request_analytics_api_', $prefix['name']);
 
         foreach ([
             'trend' => ['/trend', [Request::METHOD_GET], ApiController::ROUTE_TREND],
@@ -76,9 +78,9 @@ final class ApiControllerTest extends TestCase
             'hours' => ['/hours', [Request::METHOD_GET], ApiController::ROUTE_HOURS],
         ] as $action => [$path, $methods, $name]) {
             $method = new ReflectionMethod(ApiController::class, $action);
-            $route = $method->getAttributes(Route::class)[0]->newInstance();
+            $route = RouteAttributes::of($method);
 
-            self::assertSame([$path, $methods, $name], [$route->path, $route->methods, $prefix->name . $route->name]);
+            self::assertSame([$path, $methods, $name], [$route['path'], $route['methods'], 'request_analytics_api_' . (is_string($route['name']) ? $route['name'] : '')]);
             self::assertSame(AnalyticsVoter::VIEW, $method->getAttributes(IsGranted::class)[0]->newInstance()->attribute);
         }
     }
@@ -93,9 +95,9 @@ final class ApiControllerTest extends TestCase
             'erase' => ['/erase', [Request::METHOD_POST], ApiController::ROUTE_ERASE],
         ] as $action => [$path, $methods, $name]) {
             $method = new ReflectionMethod(ApiController::class, $action);
-            $route = $method->getAttributes(Route::class)[0]->newInstance();
+            $route = RouteAttributes::of($method);
 
-            self::assertSame([$path, $methods, $name], [$route->path, $route->methods, 'request_analytics_api_' . $route->name]);
+            self::assertSame([$path, $methods, $name], [$route['path'], $route['methods'], 'request_analytics_api_' . (is_string($route['name']) ? $route['name'] : '')]);
             self::assertSame(AnalyticsVoter::DELETE, $method->getAttributes(IsGranted::class)[0]->newInstance()->attribute);
         }
     }
@@ -916,6 +918,7 @@ final class ApiControllerTest extends TestCase
             Translations::translator($locale),
             $this->pipeline->eraser($eraserWaitMs),
             $tokenStorage,
+            $this->pipeline->insightsReport(),
         );
     }
 
@@ -968,5 +971,111 @@ final class ApiControllerTest extends TestCase
         self::assertIsArray($data);
 
         return $data;
+    }
+
+    /**
+     * PHP locks the session of a request: while one report runs, every other backend request of
+     * the same user would wait.
+     */
+    public function testTheSessionIsReleasedBeforeTheWork(): void
+    {
+        $request = self::fromPage('/api', parameters: [
+            'from' => '2026-11-07',
+            'to' => '2026-11-13',
+        ]);
+        $session = new Session(new MockArraySessionStorage());
+        $session->start();
+        $request->setSession($session);
+
+        $startedDuringTheReport = null;
+        $catalog = new class($session, $startedDuringTheReport) implements PageCatalogInterface {
+            public function __construct(
+                private readonly Session $session,
+                private ?bool &$started,
+            ) {
+            }
+
+            public function defaultLocale(): string
+            {
+                return 'en';
+            }
+
+            public function locales(): array
+            {
+                return ['en'];
+            }
+
+            public function pages(): array
+            {
+                $this->started = $this->session->isStarted();
+
+                return [];
+            }
+        };
+
+        $response = ApiControllers::make($this->pipeline, new MemoryLogger(), $catalog)->pages($this->withToken($request));
+
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+        self::assertFalse($startedDuringTheReport);
+    }
+
+    /**
+     * After `retention_months` only the daily totals are left: a card about three years says from
+     * which day on it knows more, and compares with nothing it no longer has.
+     */
+    public function testDetailsSayWhereTheyBegin(): void
+    {
+        $this->pipeline->daily(['2023-12-01' => 100, '2026-11-10' => 10]);
+        $this->pipeline->pages('2026-11-10', '/program', 10);
+        $controller = ApiControllers::make($this->pipeline, new MemoryLogger());
+        $endpoints = [
+            'pages' => $controller->pages(...),
+            'breakdown' => $controller->breakdown(...),
+            'sources' => $controller->sources(...),
+            'brokenLinks' => $controller->brokenLinks(...),
+            'searches' => $controller->searches(...),
+            'campaigns' => $controller->campaigns(...),
+            'aliases' => $controller->aliases(...),
+            'bots' => $controller->bots(...),
+            'hours' => $controller->hours(...),
+        ];
+        $get = fn (string $endpoint, string $from, string $to = '2026-11-13'): array => self::data($endpoints[$endpoint]($this->withToken(self::fromPage('/api', parameters: [
+            'from' => $from,
+            'to' => $to,
+        ]))));
+
+        foreach (array_keys($endpoints) as $endpoint) {
+            // 25 months: the first day of October 2024.
+            self::assertSame('2024-10-01', $get($endpoint, '2023-11-14')['detailsFrom'] ?? null, $endpoint);
+            self::assertArrayHasKey('detailsFrom', $get($endpoint, '2026-11-07'));
+            self::assertNull($get($endpoint, '2026-11-07')['detailsFrom'], $endpoint);
+        }
+        self::assertNull($get('pages', '2023-11-14')['previousFrom'], 'No comparison with days that are gone.');
+        self::assertNull($get('sources', '2025-09-01')['previousFrom'], 'The 14 months before are not complete.');
+        self::assertSame('2025-08-15', $get('sources', '2026-03-31')['previousFrom'], 'These are.');
+        self::assertSame('2026-10-31', $get('pages', '2026-11-07')['previousFrom']);
+    }
+
+    /**
+     * A young site has no days to miss.
+     */
+    public function testDetailsOfAYoungSiteAreComplete(): void
+    {
+        $this->pipeline->daily(['2026-09-01' => 100]);
+
+        $data = self::data(ApiControllers::make($this->pipeline, new MemoryLogger())->pages($this->withToken(self::fromPage('/api', parameters: [
+            'from' => '2023-11-14',
+            'to' => '2026-11-13',
+        ]))));
+
+        self::assertNull($data['detailsFrom'] ?? null);
+        self::assertNotNull($data['previousFrom']);
+    }
+
+    private function withToken(Request $request): Request
+    {
+        $request->headers->set(ApiController::CSRF_HEADER, ApiControllers::TOKEN);
+
+        return $request;
     }
 }

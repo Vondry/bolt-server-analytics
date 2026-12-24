@@ -6,13 +6,16 @@ namespace TomVondracek\RequestAnalytics\Tests\Report;
 
 use Bolt\Configuration\Content\ContentType;
 use Bolt\Entity\Content;
-use Bolt\Repository\ContentRepository;
 use Bolt\Twig\ContentExtension;
 use Illuminate\Support\Collection;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Component\Routing\Generator\UrlGenerator;
+use Symfony\Component\Routing\RequestContext;
+use Symfony\Component\Routing\RouteCollection;
 use TomVondracek\RequestAnalytics\Report\BoltPageCatalog;
+use TomVondracek\RequestAnalytics\Report\PublishedRecords;
 use TomVondracek\RequestAnalytics\Tests\Support\FakeBoltConfig;
 use TomVondracek\RequestAnalytics\Tests\Support\MemoryLogger;
 
@@ -89,8 +92,8 @@ final class BoltPageCatalogTest extends TestCase
     public function testFailureLeavesAnEmptyListAndALogEntry(): void
     {
         $logger = new MemoryLogger();
-        $repository = self::createStub(ContentRepository::class);
-        $repository->method('findBy')
+        $repository = self::createStub(PublishedRecords::class);
+        $repository->method('of')
             ->willThrowException(new RuntimeException('Database gone.'));
 
         $catalog = new BoltPageCatalog(
@@ -103,6 +106,7 @@ final class BoltPageCatalogTest extends TestCase
             self::createStub(ContentExtension::class),
             new ArrayAdapter(),
             $logger,
+            self::urls(),
             'en',
             ['en'],
         );
@@ -111,14 +115,31 @@ final class BoltPageCatalogTest extends TestCase
         self::assertSame('warning', $logger->records[0]['level'] ?? null);
     }
 
+    /**
+     * A site below a directory: views are stored without it, so the titles have to be too.
+     */
+    public function testPathsAreWithoutTheDirectoryOfTheSite(): void
+    {
+        $catalog = $this->catalog([
+            'pages' => [new ContentType(['slug' => 'pages', 'name' => 'Pages']), [
+                ['/web/page/about', 'About'],
+                ['/web/', 'Home'],
+                ['/website', 'Not below /web'],
+            ]],
+        ], baseUrl: '/web');
+
+        self::assertSame(['/pages' => 'Pages', '/page/about' => 'About', '/' => 'Home', '/website' => 'Not below /web'], $catalog->pages());
+    }
+
     public function testLanguagesStartWithTheDefault(): void
     {
         $catalog = new BoltPageCatalog(
             FakeBoltConfig::create(),
-            self::createStub(ContentRepository::class),
+            self::createStub(PublishedRecords::class),
             self::createStub(ContentExtension::class),
             new ArrayAdapter(),
             new MemoryLogger(),
+            self::urls(),
             'cs',
             ['en', 'cs', 'nl', '', 7],
         );
@@ -131,7 +152,7 @@ final class BoltPageCatalogTest extends TestCase
      * @param array<string, array{ContentType, list<array{?string, string}>}> $contentTypes slug => type, records as [link, title], newest first
      * @param list<string> $queried the content types whose records were loaded
      */
-    private function catalog(array $contentTypes, int &$calls = 0, array &$queried = [], int $maxRecords = BoltPageCatalog::MAX_RECORDS): BoltPageCatalog
+    private function catalog(array $contentTypes, int &$calls = 0, array &$queried = [], int $maxRecords = BoltPageCatalog::MAX_RECORDS, string $baseUrl = ''): BoltPageCatalog
     {
         $records = [];
         $links = [];
@@ -143,21 +164,13 @@ final class BoltPageCatalogTest extends TestCase
             }
         }
 
-        $repository = self::createStub(ContentRepository::class);
-        $repository->method('findBy')
-            ->willReturnCallback(static function (array $criteria, ?array $orderBy = null, ?int $limit = null, ?int $offset = null) use ($records, &$calls, &$queried): array {
+        $repository = self::createStub(PublishedRecords::class);
+        $repository->method('of')
+            ->willReturnCallback(static function (string $type, int $limit) use ($records, &$calls, &$queried): array {
                 ++$calls;
-                self::assertSame('published', $criteria['status'] ?? null);
-                self::assertSame(['id' => 'DESC'], $orderBy, 'the newest first');
-
-                $type = $criteria['contentType'] ?? null;
-                if (! is_string($type)) {
-                    return [];
-                }
-
                 $queried[] = $type;
 
-                return array_slice($records[$type] ?? [], $offset ?? 0, $limit);
+                return array_slice($records[$type] ?? [], 0, $limit);
             });
 
         $find = static function (Content $content) use ($links): array {
@@ -183,9 +196,15 @@ final class BoltPageCatalogTest extends TestCase
             $extension,
             new ArrayAdapter(),
             new MemoryLogger(),
+            self::urls($baseUrl),
             'en',
             ['en', 'nl'],
             $maxRecords,
         );
+    }
+
+    private static function urls(string $baseUrl = ''): UrlGenerator
+    {
+        return new UrlGenerator(new RouteCollection(), new RequestContext($baseUrl));
     }
 }

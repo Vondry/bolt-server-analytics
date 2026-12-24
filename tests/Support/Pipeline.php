@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace TomVondracek\RequestAnalytics\Tests\Support;
 
 use Doctrine\DBAL\ParameterType;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Contracts\Cache\CacheInterface;
 use TomVondracek\RequestAnalytics\Aggregation\Aggregates;
 use TomVondracek\RequestAnalytics\Aggregation\DailyCap;
 use TomVondracek\RequestAnalytics\Aggregation\RollupService;
@@ -13,6 +15,9 @@ use TomVondracek\RequestAnalytics\Aggregation\SpoolIngestor;
 use TomVondracek\RequestAnalytics\Aggregation\StatisticsEraser;
 use TomVondracek\RequestAnalytics\Aggregation\UpsertSqlBuilder;
 use TomVondracek\RequestAnalytics\Collector\Hit;
+use TomVondracek\RequestAnalytics\Insight\DatabaseInsightData;
+use TomVondracek\RequestAnalytics\Insight\InsightRule;
+use TomVondracek\RequestAnalytics\Insight\InsightsReport;
 use TomVondracek\RequestAnalytics\Query\BreakdownQuery;
 use TomVondracek\RequestAnalytics\Query\ContentGapsQuery;
 use TomVondracek\RequestAnalytics\Query\FlowQuery;
@@ -332,5 +337,26 @@ final readonly class Pipeline
                 'entries' => $entries,
             ]);
         }
+    }
+
+    /**
+     * What the rules find in this pipeline's database, for the menu item.
+     *
+     * @param list<InsightRule> $rules
+     */
+    public function insightsReport(array $rules = [], ?CacheInterface $cache = null): InsightsReport
+    {
+        $connection = $this->database->connection;
+        $tables = $this->database->tables;
+
+        return new InsightsReport($rules, new DatabaseInsightData(
+            $this->state(),
+            new SummaryQuery($connection, $tables),
+            new SourcesQuery($connection, $tables),
+            new PagesQuery($connection, $tables),
+            $this->breakdownQuery(),
+            new FlowQuery($connection, $tables),
+            new ContentGapsQuery($connection, $tables),
+        ), new FakePageCatalog(), $this->project->configLoader(), $this->project->siteTime(), $cache ?? new ArrayAdapter(), new MemoryLogger());
     }
 }

@@ -374,10 +374,11 @@
             tr.appendChild(rank);
 
             var page = element('td');
-            var title = row.title || (row.key === '/' ? i18n.homepage : row.key);
+            var title = row.title || (row.key === '/' ? i18n.homepage : row.key === '(other)' ? i18n.otherPages : row.key);
             page.appendChild(element('span', 'ra-pages__title', title));
             var link = element('a', 'ra-pages__path', row.key);
-            if (window.raSitePath(row.key)) { link.href = row.key; }
+            var url = window.raSiteUrl(row.key);
+            if (url) { link.href = url; }
             link.target = '_blank';
             link.rel = 'noopener';
             page.appendChild(link);
@@ -456,12 +457,7 @@
 
         var params = new URLSearchParams({ from: state.range.from, to: state.range.to, path: row.key });
         window.raFetch(config.pageFlowUrl + '?' + params)
-            .then(function (response) {
-                return response.json().then(function (body) {
-                    if (!response.ok) { throw new Error(body && body.message ? body.message : ''); }
-                    return body;
-                });
-            })
+            .then(window.raJson)
             .then(function (data) { renderFlow(cell, data); })
             .catch(function (error) { cell.removeAttribute('aria-busy'); cell.className = 'text-danger small'; cell.textContent = error.message || i18n.failed; });
     }
@@ -533,13 +529,12 @@
         }, window.raComparison ? window.raComparison(state.range) : {}));
 
         window.raLoading(root, window.raFetch(config.pagesUrl + '?' + params)
-            .then(function (response) {
-                return response.json().then(function (body) {
-                    if (!response.ok) { throw new Error(body && body.message ? body.message : ''); }
-                    return body;
-                });
+            .then(window.raJson)
+            .then(function (body) {
+                if (current !== request) { return; }
+                render(body);
+                window.raSince(root, body);
             })
-            .then(function (body) { if (current === request) { render(body); } })
             .catch(function (error) { if (current === request) { fail(error.message); } }));
     }
 

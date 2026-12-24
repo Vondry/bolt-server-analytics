@@ -86,7 +86,8 @@
     .ra-trend__bar.is-incomplete, .ra-trend__bar.is-partial { opacity: .45; }
     .ra-trend__hit { fill: transparent; }
     .ra-trend__hit.is-drill { cursor: pointer; }
-    .ra-trend__hit:hover { fill: currentColor; fill-opacity: .06; }
+    .ra-trend__hit:hover, .ra-trend__hit:focus { fill: currentColor; fill-opacity: .06; }
+    .ra-trend__hit:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
     .ra-trend__grid { stroke: currentColor; stroke-opacity: .14; stroke-width: 1; }
     .ra-trend__compare { fill: none; stroke: currentColor; stroke-opacity: .6; stroke-width: 1.5; stroke-dasharray: 4 3; }
     .ra-trend__tooltip { position: absolute; z-index: 5; pointer-events: none; padding: .35rem .6rem; border-radius: .25rem; background: rgba(33, 37, 41, .92); color: #fff; font-size: .8rem; line-height: 1.35; white-space: nowrap; transform: translate(-50%, -100%); }
@@ -168,7 +169,7 @@
         var y = function (value) { return pad.top + innerHeight - (value / max) * innerHeight; };
 
         chart.textContent = '';
-        var svg = el('svg', { viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-label': text('chart') }, chart);
+        var svg = el('svg', { viewBox: '0 0 ' + width + ' ' + height, role: data.interval === 'day' ? 'img' : 'group', 'aria-label': text('chart') }, chart);
 
         for (var line = 0; line <= 4; line++) {
             var value = max / 4 * line;
@@ -206,7 +207,7 @@
                 x: pad.left + index * step, y: pad.top, width: step, height: innerHeight
             }, svg);
 
-            hit.addEventListener('mouseenter', function () {
+            var showTooltip = function () {
                 // Built from nodes: the translations are text, not markup.
                 tooltip.textContent = '';
                 var title = document.createElement('strong');
@@ -221,14 +222,28 @@
                 tooltip.hidden = false;
                 tooltip.style.left = (chart.offsetLeft + (pad.left + index * step + step / 2) * chart.clientWidth / width) + 'px';
                 tooltip.style.top = (chart.offsetTop + Math.min(y(bucket.value), y(bucket.compareValue || 0)) - 6) + 'px';
-            });
-            hit.addEventListener('mouseleave', function () { tooltip.hidden = true; });
+            };
+            var hideTooltip = function () { tooltip.hidden = true; };
+            hit.addEventListener('mouseenter', showTooltip);
+            hit.addEventListener('mouseleave', hideTooltip);
 
             if (drillable) {
-                hit.addEventListener('click', function () {
-                    tooltip.hidden = true;
+                var drill = function () {
+                    hideTooltip();
                     root.dispatchEvent(new CustomEvent('ra:drill', { bubbles: true, detail: { from: bucket.from, to: bucket.to } }));
+                };
+                hit.setAttribute('tabindex', '0');
+                hit.setAttribute('role', 'button');
+                hit.setAttribute('aria-label', label(bucket, true) + ': ' + number(bucket.value)
+                    + (bucket.compareValue !== null ? ' (' + text('compared', '%value%', number(bucket.compareValue)) + ')' : ''));
+                hit.addEventListener('click', drill);
+                hit.addEventListener('keydown', function (event) {
+                    if (event.key !== 'Enter' && event.key !== ' ') { return; }
+                    event.preventDefault();
+                    drill();
                 });
+                hit.addEventListener('focus', showTooltip);
+                hit.addEventListener('blur', hideTooltip);
             }
         });
     }
@@ -271,13 +286,6 @@
         footer.textContent = message || text('failed');
     }
 
-    function json(response) {
-        return response.json().then(function (body) {
-            if (!response.ok) { throw new Error(body && body.message ? body.message : ''); }
-            return body;
-        });
-    }
-
     function load() {
         var current = ++request;
         var params = new URLSearchParams({ range: state.range, metric: state.metric, compare: state.compare });
@@ -288,7 +296,7 @@
         if (interval) { params.set('interval', interval); }
 
         return window.raLoading(root, window.raFetch(config.trendUrl + '?' + params)
-            .then(json)
+            .then(window.raJson)
             .then(function (body) {
                 if (current !== request) { return; }
                 data = body;
@@ -310,7 +318,7 @@
     // time, and redraw when that changed the numbers.
     function rollup(rounds) {
         window.raFetch(config.rollupUrl, { method: 'POST' })
-            .then(json)
+            .then(window.raJson)
             .then(function (result) {
                 if (result.processed > 0 || (data && data.pending !== result.pending)) { load(); }
                 if (!result.busy && result.pending > 0 && rounds > 1) { rollup(rounds - 1); }

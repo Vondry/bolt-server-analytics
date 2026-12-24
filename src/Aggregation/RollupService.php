@@ -268,13 +268,10 @@ final readonly class RollupService
         $this->connection->beginTransaction();
 
         try {
-            $this->dailyCap->apply($today, $config->reportThresholdK);
+            $this->dailyCap->apply($today);
 
-            if ($config->retentionMonths > 0) {
-                $cutoff = (new DateTimeImmutable(mb_substr($today, 0, 8) . '01'))
-                    ->modify(sprintf('-%d months', $config->retentionMonths))
-                    ->format('Y-m-d');
-
+            $cutoff = $config->firstDetailedDay($today);
+            if ($cutoff !== null) {
                 foreach ($this->aggregates->detailed() as $aggregate) {
                     $this->connection->executeStatement(sprintf('DELETE FROM %s WHERE day < :cutoff', $aggregate->table), [
                         'cutoff' => $cutoff,

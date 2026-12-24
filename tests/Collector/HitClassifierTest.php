@@ -831,4 +831,23 @@ final class HitClassifierTest extends TestCase
         return $this->project->classifier()
             ->classify($request, $status);
     }
+
+    /**
+     * A site below a directory: both sides of a move are stored without it.
+     */
+    public function testBasePathIsNotPartOfThePaths(): void
+    {
+        foreach (['/web/index.php' => ['/web/page/b', '/web/page/a'], '/web/index.php ' => ['/web/index.php/page/b', '/web/index.php/page/a']] as $script => [$page, $referer]) {
+            $request = Requests::browser(self::SITE . $page, [
+                'Referer' => self::SITE . $referer,
+                'Sec-Fetch-Site' => 'same-origin',
+            ]);
+            $request->server->set('SCRIPT_NAME', trim($script));
+            $request->server->set('SCRIPT_FILENAME', '/srv' . trim($script));
+            $request->server->set('PHP_SELF', trim($script));
+
+            $hit = $this->classify($request);
+            self::assertSame(['/page/b', '/page/a'], [$hit?->path, $hit?->ref], $page);
+        }
+    }
 }

@@ -243,19 +243,17 @@
         var params = Object.assign({ from: range.from, to: range.to, metric: range.metric }, window.raComparison ? window.raComparison(range) : {});
 
         window.raLoading(root, window.raFetch(config.breakdownUrl + '?' + new URLSearchParams(params))
-            .then(function (response) {
-                return response.json().then(function (body) {
-                    if (!response.ok) { throw new Error(body && body.message ? body.message : ''); }
-                    return body;
-                });
-            })
+            .then(window.raJson)
             .then(function (body) {
                 if (current !== request) { return; }
                 root.querySelector('[data-ra-range]').textContent = (i18n[body.metric] || '') + ': ' + number(body.total)
                     + ' · ' + format(body.from) + ' – ' + format(body.to)
                     + (body.previousFrom ? ' · ' + i18n.compared.replace('%value%', format(body.previousFrom) + ' – ' + format(body.previousTo)) : '');
                 root.querySelector('[data-ra-hint]').hidden = !body.previousFrom;
-                cards().forEach(function (card) { draw(card, card.dataset.raDimension, body); });
+                cards().forEach(function (card) {
+                    draw(card, card.dataset.raDimension, body);
+                    window.raSince(card, body);
+                });
             })
             .catch(function (error) { if (current === request) { fail(error.message); } }));
     }

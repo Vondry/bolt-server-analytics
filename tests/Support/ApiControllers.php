@@ -42,6 +42,7 @@ final class ApiControllers
             Translations::translator(),
             $pipeline->eraser(),
             new TokenStorage(),
+            $pipeline->insightsReport(),
         );
     }
 

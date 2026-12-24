@@ -27,7 +27,9 @@ use TomVondracek\RequestAnalytics\Aggregation\RollupService;
 use TomVondracek\RequestAnalytics\Aggregation\StatisticsEraser;
 use TomVondracek\RequestAnalytics\Config\ConfigLoader;
 use TomVondracek\RequestAnalytics\Extension;
+use TomVondracek\RequestAnalytics\Insight\InsightsReport;
 use TomVondracek\RequestAnalytics\Query\BreakdownQuery;
+use TomVondracek\RequestAnalytics\Query\DayRange;
 use TomVondracek\RequestAnalytics\Query\TrendQuery;
 use TomVondracek\RequestAnalytics\Report\ContentGapsReport;
 use TomVondracek\RequestAnalytics\Report\PageFlowReport;
@@ -109,6 +111,7 @@ final class ApiController extends ExtensionController implements BackendZoneInte
         private readonly TranslatorInterface $translator,
         private readonly StatisticsEraser $eraser,
         private readonly TokenStorageInterface $tokenStorage,
+        private readonly InsightsReport $insightsReport,
     ) {
         parent::__construct($config);
     }
@@ -145,15 +148,9 @@ final class ApiController extends ExtensionController implements BackendZoneInte
     #[IsGranted(AnalyticsVoter::VIEW)]
     public function breakdown(Request $request): JsonResponse
     {
-        return $this->respond($request, function () use ($request): array {
+        return $this->respondWithDetails($request, function (string $from, string $to, array $comparison) use ($request): array {
             $config = $this->configLoader->load();
-            $from = self::query($request, 'from');
-            $to = self::query($request, 'to');
-            if ($from === null || $to === null) {
-                throw new InvalidArgumentException('"from" and "to" are required.');
-            }
-
-            [$range, $previous] = $this->summaryReport->ranges($from, $to, ...self::comparison($request));
+            [$range, $previous] = $this->summaryReport->ranges($from, $to, ...$comparison);
 
             return $this->breakdownQuery->breakdown(
                 self::query($request, 'metric') ?? $config->widgetMetric,
@@ -173,13 +170,8 @@ final class ApiController extends ExtensionController implements BackendZoneInte
     #[IsGranted(AnalyticsVoter::VIEW)]
     public function pages(Request $request): JsonResponse
     {
-        return $this->respond($request, function () use ($request): array {
+        return $this->respondWithDetails($request, function (string $from, string $to, array $comparison) use ($request): array {
             $config = $this->configLoader->load();
-            $from = self::query($request, 'from');
-            $to = self::query($request, 'to');
-            if ($from === null || $to === null) {
-                throw new InvalidArgumentException('"from" and "to" are required.');
-            }
 
             return $this->pagesReport->report(
                 self::query($request, 'metric') ?? $config->widgetMetric,
@@ -188,8 +180,9 @@ final class ApiController extends ExtensionController implements BackendZoneInte
                 self::query($request, 'order') ?? PagesReport::ORDER_MOST,
                 self::page($request),
                 self::query($request, 'q') ?? '',
-                ...self::comparison($request),
+                ...$comparison,
                 threshold: $config->reportThresholdK,
+                routeTemplates: $config->routeTemplates,
             );
         });
     }
@@ -215,10 +208,8 @@ final class ApiController extends ExtensionController implements BackendZoneInte
     #[IsGranted(AnalyticsVoter::VIEW)]
     public function brokenLinks(Request $request): JsonResponse
     {
-        return $this->respond($request, function () use ($request): array {
-            [$from, $to] = self::range($request);
-
-            return $this->contentGapsReport->brokenLinks($from, $to, $this->configLoader->load()->reportThresholdK, self::page($request), ...self::comparison($request));
+        return $this->respondWithDetails($request, function (string $from, string $to, array $comparison) use ($request): array {
+            return $this->contentGapsReport->brokenLinks($from, $to, $this->configLoader->load()->reportThresholdK, self::page($request), ...$comparison);
         });
     }
 
@@ -229,10 +220,8 @@ final class ApiController extends ExtensionController implements BackendZoneInte
     #[IsGranted(AnalyticsVoter::VIEW)]
     public function searches(Request $request): JsonResponse
     {
-        return $this->respond($request, function () use ($request): array {
-            [$from, $to] = self::range($request);
-
-            return $this->contentGapsReport->searches($from, $to, $this->configLoader->load()->reportThresholdK, self::page($request), ...self::comparison($request));
+        return $this->respondWithDetails($request, function (string $from, string $to, array $comparison) use ($request): array {
+            return $this->contentGapsReport->searches($from, $to, $this->configLoader->load()->reportThresholdK, self::page($request), ...$comparison);
         });
     }
 
@@ -243,8 +232,7 @@ final class ApiController extends ExtensionController implements BackendZoneInte
     #[IsGranted(AnalyticsVoter::VIEW)]
     public function pageFlow(Request $request): JsonResponse
     {
-        return $this->respond($request, function () use ($request): array {
-            [$from, $to] = self::range($request);
+        return $this->respondWithDetails($request, function (string $from, string $to) use ($request): array {
             $path = self::query($request, 'path');
             if ($path === null) {
                 throw new InvalidArgumentException('"path" is required.');
@@ -261,10 +249,8 @@ final class ApiController extends ExtensionController implements BackendZoneInte
     #[IsGranted(AnalyticsVoter::VIEW)]
     public function bots(Request $request): JsonResponse
     {
-        return $this->respond($request, function () use ($request): array {
-            [$from, $to] = self::range($request);
-
-            return $this->trafficReport->bots($from, $to, ...self::comparison($request));
+        return $this->respondWithDetails($request, function (string $from, string $to, array $comparison): array {
+            return $this->trafficReport->bots($from, $to, ...$comparison);
         });
     }
 
@@ -275,9 +261,7 @@ final class ApiController extends ExtensionController implements BackendZoneInte
     #[IsGranted(AnalyticsVoter::VIEW)]
     public function hours(Request $request): JsonResponse
     {
-        return $this->respond($request, function () use ($request): array {
-            [$from, $to] = self::range($request);
-
+        return $this->respondWithDetails($request, function (string $from, string $to): array {
             return $this->trafficReport->hours($from, $to);
         });
     }
@@ -289,9 +273,7 @@ final class ApiController extends ExtensionController implements BackendZoneInte
     #[IsGranted(AnalyticsVoter::VIEW)]
     public function sources(Request $request): JsonResponse
     {
-        return $this->respond($request, function () use ($request): array {
-            [$from, $to] = self::range($request);
-
+        return $this->respondWithDetails($request, function (string $from, string $to, array $comparison) use ($request): array {
             return $this->sourcesReport->sources(
                 $from,
                 $to,
@@ -299,7 +281,7 @@ final class ApiController extends ExtensionController implements BackendZoneInte
                 self::query($request, 'channel'),
                 self::query($request, 'q') ?? '',
                 self::page($request),
-                ...self::comparison($request),
+                ...$comparison,
             );
         });
     }
@@ -311,9 +293,7 @@ final class ApiController extends ExtensionController implements BackendZoneInte
     #[IsGranted(AnalyticsVoter::VIEW)]
     public function campaigns(Request $request): JsonResponse
     {
-        return $this->respond($request, function () use ($request): array {
-            [$from, $to] = self::range($request);
-
+        return $this->respondWithDetails($request, function (string $from, string $to): array {
             return $this->sourcesReport->campaigns($from, $to, $this->configLoader->load()->reportThresholdK);
         });
     }
@@ -325,8 +305,7 @@ final class ApiController extends ExtensionController implements BackendZoneInte
     #[IsGranted(AnalyticsVoter::VIEW)]
     public function aliases(Request $request): JsonResponse
     {
-        return $this->respond($request, function () use ($request): array {
-            [$from, $to] = self::range($request);
+        return $this->respondWithDetails($request, function (string $from, string $to): array {
             $config = $this->configLoader->load();
 
             return $this->sourcesReport->aliases($from, $to, $config->reportThresholdK, $config->aliasHosts);
@@ -337,11 +316,18 @@ final class ApiController extends ExtensionController implements BackendZoneInte
     #[IsGranted(AnalyticsVoter::VIEW)]
     public function rollup(Request $request): JsonResponse
     {
-        return $this->respond($request, fn (): array => $this->configLoader->load()->rollupOnAdminVisit()
-            ? $this->rollupService->rollup()->toArray()
-            // `trigger: cron`: the page never starts a rollup, and a request
-            // of its own does not either.
-            : (new RollupResult(0, $this->rollupService->pending(), 0))->toArray());
+        return $this->respond($request, function () use ($request): array {
+            if (! $this->configLoader->load()->rollupOnAdminVisit()) {
+                // `trigger: cron`: the page never starts a rollup, and a request
+                // of its own does not either.
+                return (new RollupResult(0, $this->rollupService->pending(), 0))->toArray();
+            }
+
+            $result = $this->rollupService->rollup();
+            $this->insightsReport->refresh($request->getHost());
+
+            return $result->toArray();
+        });
     }
 
     /**
@@ -391,6 +377,14 @@ final class ApiController extends ExtensionController implements BackendZoneInte
             return $refused;
         }
 
+        // PHP locks the session: every other backend request of this user would
+        // wait for this one. Nothing below reads it, except the flash message
+        // of deleting.
+        if ($tokenId === self::CSRF_TOKEN_ID && $request->hasSession()) {
+            $request->getSession()
+                ->save();
+        }
+
         try {
             // The tables are created on first use.
             return self::jsonResponse($this->database->withSchema($data));
@@ -411,6 +405,37 @@ final class ApiController extends ExtensionController implements BackendZoneInte
 
             return self::error('failed', $this->trans('Request Analytics failed; see the log for details.'), Response::HTTP_INTERNAL_SERVER_ERROR);
         }
+    }
+
+    /**
+     * A report about a range of days from the detailed tables, which hold only
+     * `privacy.retention_months`: `detailsFrom` is the first day they know
+     * when the range begins before it. Then there is no comparison either, the
+     * days before are gone.
+     *
+     * @param callable(string, string, array{compareFrom: ?string, compareTo: ?string, compare: bool}): array<string, mixed> $data
+     */
+    private function respondWithDetails(Request $request, callable $data): JsonResponse
+    {
+        return $this->respond($request, function () use ($request, $data): array {
+            [$from, $to] = self::range($request);
+            $comparison = self::comparison($request);
+            $firstDay = $this->configLoader->load()
+                ->firstDetailedDay($this->summaryReport->today());
+
+            [$range, $previous] = $this->summaryReport->ranges($from, $to, ...$comparison);
+            if ($previous instanceof DayRange && $this->summaryReport->detailsFrom($previous, $firstDay) !== null) {
+                $comparison = [
+                    'compareFrom' => null,
+                    'compareTo' => null,
+                    'compare' => false,
+                ];
+            }
+
+            return $data($from, $to, $comparison) + [
+                'detailsFrom' => $this->summaryReport->detailsFrom($range, $firstDay),
+            ];
+        });
     }
 
     /**

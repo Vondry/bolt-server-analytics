@@ -12,8 +12,8 @@ use TomVondracek\RequestAnalytics\Insight\Param;
 
 /**
  * 🔧 Broken links that lose visitors, in the last 28 days: a missing page
- * linked from a page of this site (any count: the link is in the site's own
- * markup), or requested at least max(k, 10) times from other sites.
+ * requested at least max(k, 2) times, or on two days, from a page of this
+ * site, or at least max(k, 10) times from other sites.
  *
  * Suggests the page that was probably meant: a published page whose last
  * path segment is the same, close (edit distance ≤ 3), or one of its words;
@@ -21,6 +21,8 @@ use TomVondracek\RequestAnalytics\Insight\Param;
  */
 final readonly class BrokenLinkRule implements InsightRule
 {
+    private const MIN_INTERNAL = 2;
+    private const MIN_DAYS = 2;
     private const MIN_EXTERNAL = 10;
     private const LISTED = 3;
     private const MAX_DISTANCE = 3;
@@ -37,28 +39,28 @@ final readonly class BrokenLinkRule implements InsightRule
             return [];
         }
 
-        $paths = [];
-        foreach ($context->notFound($context->recent) as $row) {
-            $path = $row['path'];
-            $paths[$path] ??= [
-                'hits' => 0,
-                'internal' => [],
-                'external' => [],
-            ];
-            $paths[$path]['hits'] += $row['hits'];
-            if (str_starts_with($row['ref'], '/')) {
-                $paths[$path]['internal'][$row['ref']] = ($paths[$path]['internal'][$row['ref']] ?? 0) + $row['hits'];
-            } elseif ($row['ref'] !== '') {
-                $paths[$path]['external'][$row['ref']] = ($paths[$path]['external'][$row['ref']] ?? 0) + $row['hits'];
-            }
+        // One request can claim any page of the site as its Referer. A link in
+        // the markup is followed again, also on another day.
+        $paths = array_values(array_filter(
+            $context->missingPages($context->recent),
+            static fn (array $page): bool => $page['internal'] >= $context->k(self::MIN_INTERNAL) || $page['days'] >= self::MIN_DAYS
+                || $page['external'] >= $context->k(self::MIN_EXTERNAL)
+        ));
+        usort($paths, static fn (array $a, array $b): int => [$b['hits'], $a['path']] <=> [$a['hits'], $b['path']]);
+
+        $listed = array_slice($paths, 0, self::LISTED);
+        $referers = [];
+        foreach ($context->referers($context->recent, array_column($listed, 'path')) as $row) {
+            $referers[$row['path']][str_starts_with($row['ref'], '/') ? 'internal' : 'external'][$row['ref']] = $row['hits'];
         }
 
-        $paths = array_filter($paths, static fn (array $path): bool => $path['internal'] !== [] || array_sum($path['external']) >= $context->k(self::MIN_EXTERNAL));
-        uksort($paths, static fn (string $a, string $b): int => [$paths[$b]['hits'], $a] <=> [$paths[$a]['hits'], $b]);
-
         $insights = [];
-        foreach (array_slice($paths, 0, self::LISTED, true) as $path => $broken) {
-            $insights[] = $this->insight($context, (string) $path, $broken);
+        foreach ($listed as $page) {
+            $insights[] = $this->insight($context, $page['path'], [
+                'hits' => $page['hits'],
+                'internal' => $page['internal'] >= $context->k(self::MIN_INTERNAL) || $page['days'] >= self::MIN_DAYS ? $referers[$page['path']]['internal'] ?? [] : [],
+                'external' => $referers[$page['path']]['external'] ?? [],
+            ]);
         }
 
         if ($insights !== [] && count($paths) > self::LISTED) {
@@ -93,7 +95,7 @@ final readonly class BrokenLinkRule implements InsightRule
         } else {
             arsort($broken['external']);
             $host = (string) array_key_first($broken['external']);
-            $message = $broken['external'][$host] >= $context->k()
+            $message = ($broken['external'][$host] ?? 0) >= $context->k()
                 ? Message::of('%path% does not exist, and gets %count% requests from %host%.', [
                     'path' => $missing,
                     'count' => $count,

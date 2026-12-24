@@ -15,7 +15,6 @@ use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\HttpFoundation\Exception\SuspiciousOperationException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
-use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Generator\UrlGenerator;
 use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\Route as RoutingRoute;
@@ -37,6 +36,7 @@ use TomVondracek\RequestAnalytics\Tests\Support\FakePageCatalog;
 use TomVondracek\RequestAnalytics\Tests\Support\MemoryInsightData;
 use TomVondracek\RequestAnalytics\Tests\Support\Payloads;
 use TomVondracek\RequestAnalytics\Tests\Support\Project;
+use TomVondracek\RequestAnalytics\Tests\Support\RouteAttributes;
 use TomVondracek\RequestAnalytics\Tests\Support\Translations;
 use Twig\Environment;
 use Twig\Loader\ArrayLoader;
@@ -64,9 +64,9 @@ final class AnalyticsControllerTest extends TestCase
     public function testRouteIsBelowTheBackendUrlAndNeedsTheViewPermission(): void
     {
         $method = new ReflectionMethod(AnalyticsController::class, 'page');
-        $route = $method->getAttributes(Route::class)[0]->newInstance();
+        $route = RouteAttributes::of($method);
 
-        self::assertSame(['%bolt.backend_url%/extension/request-analytics', AnalyticsController::ROUTE, [Request::METHOD_GET]], [$route->path, $route->name, $route->methods]);
+        self::assertSame(['%bolt.backend_url%/extension/request-analytics', AnalyticsController::ROUTE, [Request::METHOD_GET]], [$route['path'], $route['name'], $route['methods']]);
         self::assertSame(AnalyticsVoter::VIEW, $method->getAttributes(IsGranted::class)[0]->newInstance()->attribute);
     }
 
@@ -119,7 +119,7 @@ final class AnalyticsControllerTest extends TestCase
         self::assertSame('DENY', $response->headers->get('X-Frame-Options'), 'never in a frame of another site');
         self::assertSame("frame-ancestors 'none'", $response->headers->get('Content-Security-Policy'));
         self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
-        self::assertStringContainsString('<span id="ra-api" hidden data-header="X-CSRF-Token" data-token="token-for-request_analytics_api"></span>', $html, 'the token every request of its scripts sends');
+        self::assertStringContainsString('<span id="ra-api" hidden data-header="X-CSRF-Token" data-token="token-for-request_analytics_api" data-base=""', $html, 'the token every request of its scripts sends');
         self::assertStringContainsString('<title>Analytics</title>', $html);
         self::assertSame(1, preg_match('/id="ra-trend" data-config="([^"]+)"/', $html, $matches));
         self::assertSame([
@@ -464,7 +464,8 @@ final class AnalyticsControllerTest extends TestCase
         $request = Request::create('/bolt/extension/request-analytics');
         $request->setLocale('pt_BR');
         $app = new AppVariable();
-        $stack = new RequestStack([$request]);
+        $stack = new RequestStack();
+        $stack->push($request);
         $app->setRequestStack($stack);
 
         $controller = $this->controller('pt_BR', $app);

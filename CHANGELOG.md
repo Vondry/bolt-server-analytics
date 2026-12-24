@@ -6,6 +6,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
+### Security
+
+- Made-up paths, Referers, search terms and campaigns can't exhaust PHP's memory any more. Before, about 3 000 random
+  missing pages a day for a month took down every backend page with the default `memory_limit`.
+- The debug dump respects GPC and DNT for every request, not only for page views, and writes only the values of the
+  parameters the extension reads.
+- Phone numbers and lowercase tokens in paths are not stored.
+- One request with a forged Referer no longer creates a broken link insight: it takes several, or two days.
+- Requires Twig 3.32.1 or newer, which fixes CVE-2026-156285 to CVE-2026-156288.
+
+### Changed
+
+- The menu item only reads a stored number; the insights are computed after a rollup and on the Analytics page.
+- Requires `doctrine/dbal` 4.4 or newer, which the code already needed. If your site has an older one, update with `-W`.
+- Site records are loaded in small batches, so big sites stay within PHP's memory.
+- The session is released before a report or a rollup runs, so other backend pages don't wait for it.
+- On a day with too many different values, the small ones are added up as "(other)" instead of deleted.
+- `max_spool_mb` is also checked while a spool file grows.
+
+### Fixed
+
+- Sites below a directory: page flow, titles and links.
+- Pages with a number as slug are not listed as never viewed.
+- Cards say from which day on they have details, and don't compare with days that are deleted.
+- An expired session shows a message instead of an error of the JSON parser.
+- Counts of the compared period below `report_threshold_k` are not shown.
+- Impossible dates in a damaged spool file are skipped; they could stop every later rollup.
+- The bars of the trend chart work with the keyboard.
+
 ## [1.2.6] - 2026-12-20
 
 ### Development

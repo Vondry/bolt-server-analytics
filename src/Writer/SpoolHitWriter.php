@@ -37,7 +37,8 @@ use TomVondracek\RequestAnalytics\Storage\PrivateFiles;
  * another collector holds the lock for microseconds only.
  *
  * The spool never fills the disk (`collector.max_spool_mb`): when a new file
- * is started (once an hour), the size of the spool is checked, and from the
+ * is started (once an hour), and each time the file has grown by CHECK_EVERY,
+ * the size of the spool is checked, and from the
  * limit on the hit is dropped (and logged, see FailureReporter) until the
  * rollup has worked the spool off. A marker file keeps that answer for
  * FULL_RECHECK_SECONDS, so a full spool is not summed up on every request.
@@ -63,9 +64,16 @@ final readonly class SpoolHitWriter implements HitWriterInterface
 
     private const FULL_RECHECK_SECONDS = 60;
 
+    /**
+     * Bytes a spool file grows by between two checks of the limit. The size
+     * of the file is known when a line is written, so this costs nothing.
+     */
+    private const CHECK_EVERY = 4 * 1024 * 1024;
+
     public function __construct(
         private ConfigLoader $configLoader,
         private ?FailureReporter $failures = null,
+        private int $checkEvery = self::CHECK_EVERY,
     ) {
     }
 
@@ -92,7 +100,7 @@ final readonly class SpoolHitWriter implements HitWriterInterface
         // still resolves to the deleted file for a moment.
         $deadline = hrtime(true) + self::MAX_WAIT_MS * 1_000_000;
         for ($attempt = 1; ; ++$attempt) {
-            if ($this->append($file, $line)) {
+            if ($this->append($file, $line, $config->maxSpoolMb)) {
                 return;
             }
 
@@ -176,7 +184,7 @@ final readonly class SpoolHitWriter implements HitWriterInterface
     /**
      * @return bool false when the file is locked, or was claimed meanwhile (try again)
      */
-    private function append(string $file, string $line): bool
+    private function append(string $file, string $line, int $maxSpoolMb): bool
     {
         $new = ! is_file($file);
         $handle = @fopen($file, 'a');
@@ -211,8 +219,13 @@ final readonly class SpoolHitWriter implements HitWriterInterface
                 return false;
             }
 
+            $length = mb_strlen($line, '8bit');
+            if ($maxSpoolMb > 0 && intdiv($opened['size'] + $length, $this->checkEvery) > intdiv($opened['size'], $this->checkEvery)) {
+                self::assertRoom(dirname($file), $maxSpoolMb);
+            }
+
             // Bytes, not characters: paths and terms may be any UTF-8.
-            if (fwrite($handle, $line) !== mb_strlen($line, '8bit')) {
+            if (fwrite($handle, $line) !== $length) {
                 // A part of the line (a full disk) would run into the next
                 // one and spoil both: cut it off again.
                 @ftruncate($handle, max(0, $opened['size']));

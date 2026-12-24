@@ -7,13 +7,15 @@ namespace TomVondracek\RequestAnalytics\Report;
 use TomVondracek\RequestAnalytics\Collector\Normalizer;
 use TomVondracek\RequestAnalytics\Query\ContentGapsQuery;
 use TomVondracek\RequestAnalytics\Query\DayRange;
+use TomVondracek\RequestAnalytics\Query\TopRows;
 
 /**
  * Broken links and site search: what visitors wanted and did not find.
  *
- * - A missing page linked from a page of this site is listed whatever its
- *   count: the address comes from the site's own markup, and the fix is to
- *   change that link. One known only from other sites or typed in is listed
+ * - A missing page with a Referer of this site is listed whatever its count:
+ *   most likely the site's own markup links to it, and the fix is to change
+ *   that link. (The Referer comes from the client, so a single request proves
+ *   nothing; BrokenLinkRule asks for more.) One known only from other sites or typed in is listed
  *   from `report_threshold_k` requests on, since a typed address can hold
  *   anything; the rest is a count.
  * - Search terms are stored redacted; terms below the threshold are a count.
@@ -23,7 +25,7 @@ use TomVondracek\RequestAnalytics\Query\DayRange;
 final readonly class ContentGapsReport
 {
     public const PER_PAGE = 20;
-    public const OTHER = '(other)';
+    public const OTHER = TopRows::OTHER;
 
     public function __construct(
         private ContentGapsQuery $query,
@@ -41,73 +43,45 @@ final readonly class ContentGapsReport
     {
         [$range, $previous] = $this->summary->ranges($from, $to, $compareFrom, $compareTo, $compare);
 
-        $before = [];
-        foreach ($previous instanceof DayRange ? $this->query->notFound($previous) : [] as $row) {
-            $before[$row['path']] = ($before[$row['path']] ?? 0) + $row['hits'];
-        }
+        // Those with a link of the site itself first: it can be fixed right away.
+        $listed = array_values(array_filter($this->query->missingPages($range), static fn (array $row): bool => $row['internal'] > 0 || $row['hits'] >= $threshold));
+        $totals = $this->query->missingTotals($range);
 
-        $titles = $this->catalog->pages();
-        $paths = [];
-        foreach ($this->query->notFound($range) as $row) {
-            $path = $row['path'];
-            $paths[$path] ??= [
-                'path' => $path,
-                'hits' => 0,
-                'previous' => $previous instanceof DayRange ? $before[$path] ?? 0 : null,
-                'internal' => [],
-                'external' => [],
-                'typed' => 0,
-            ];
-            $paths[$path]['hits'] += $row['hits'];
-            if (str_starts_with($row['ref'], '/')) {
-                $paths[$path]['internal'][$row['ref']] = ($paths[$path]['internal'][$row['ref']] ?? 0) + $row['hits'];
-            } elseif ($row['ref'] !== '') {
-                $paths[$path]['external'][$row['ref']] = ($paths[$path]['external'][$row['ref']] ?? 0) + $row['hits'];
-            } else {
-                $paths[$path]['typed'] += $row['hits'];
-            }
-        }
-
-        $requests = array_sum(array_column($paths, 'hits'));
-        $rows = [];
-        $hidden = 0;
-        foreach ($paths as $path) {
-            if ($path['internal'] === [] && $path['hits'] < $threshold) {
-                ++$hidden;
-
-                continue;
-            }
-
-            $rows[] = [
-                'path' => $path['path'],
-                'hits' => $path['hits'],
-                'previous' => $path['previous'],
-                'internal' => self::pagesOf($path['internal'], $titles),
-                'external' => self::hostsOf($path['external'], $threshold),
-                'typed' => $path['typed'],
-            ];
-        }
-
-        // Most actionable first: a link of the site itself can be fixed right away.
-        usort($rows, static fn (array $a, array $b): int => [$b['internal'] !== [], $b['hits'], $a['path']] <=> [$a['internal'] !== [], $a['hits'], $b['path']]);
-
-        $pages = max(1, (int) ceil(count($rows) / self::PER_PAGE));
+        $pages = max(1, (int) ceil(count($listed) / self::PER_PAGE));
         $page = min(max(1, $page), $pages);
+        $shown = array_slice($listed, ($page - 1) * self::PER_PAGE, self::PER_PAGE);
+        $paths = array_column($shown, 'path');
+
+        $referers = [];
+        foreach ($this->query->referers($range, $paths) as $row) {
+            $referers[$row['path']][str_starts_with($row['ref'], '/') ? 'internal' : 'external'][$row['ref']] = $row['hits'];
+        }
+
+        $before = $previous instanceof DayRange ? $this->query->requestsFor($previous, $paths) : [];
+        $titles = $this->catalog->pages();
+        $rows = array_map(static fn (array $row): array => [
+            'path' => $row['path'],
+            'hits' => $row['hits'],
+            'previous' => $previous instanceof DayRange ? self::before($before[$row['path']] ?? 0, $threshold) : null,
+            'internal' => self::pagesOf($referers[$row['path']]['internal'] ?? [], $titles),
+            'external' => self::hostsOf($referers[$row['path']]['external'] ?? [], $row['external'], $threshold),
+            'typed' => $row['hits'] - $row['internal'] - $row['external'],
+        ], $shown);
 
         return [
             'from' => $range->from,
             'to' => $range->to,
             'previousFrom' => $previous?->from,
             'previousTo' => $previous?->to,
-            'requests' => $requests,
-            'previousRequests' => $previous instanceof DayRange ? array_sum($before) : null,
+            'requests' => $totals['hits'],
+            'previousRequests' => $previous instanceof DayRange ? $this->query->missingTotals($previous)['hits'] : null,
             'page' => $page,
             'pages' => $pages,
             'perPage' => self::PER_PAGE,
-            'total' => count($rows),
-            'hidden' => $hidden,
-            'max' => $rows === [] ? 0 : max(array_column($rows, 'hits')),
-            'rows' => array_slice($rows, ($page - 1) * self::PER_PAGE, self::PER_PAGE),
+            'total' => count($listed),
+            'hidden' => $totals['values'] - count($listed),
+            'max' => $listed === [] ? 0 : max(array_column($listed, 'hits')),
+            'rows' => $rows,
         ];
     }
 
@@ -120,48 +94,43 @@ final readonly class ContentGapsReport
     {
         [$range, $previous] = $this->summary->ranges($from, $to, $compareFrom, $compareTo, $compare);
 
-        $before = [];
-        foreach ($previous instanceof DayRange ? $this->query->searches($previous) : [] as $row) {
-            $before[$row['term']] = ($before[$row['term']] ?? 0) + $row['hits'];
-        }
+        $listed = array_values(array_filter($this->query->searches($range), static fn (array $row): bool => $row['hits'] >= $threshold));
+        $totals = $this->query->searchTotals($range);
 
-        $searches = 0;
-        $rows = [];
-        $hidden = 0;
-        foreach ($this->query->searches($range) as $row) {
-            $searches += $row['hits'];
-            if ($row['hits'] < $threshold) {
-                ++$hidden;
-
-                continue;
-            }
-
-            $rows[] = [
-                'term' => $row['term'],
-                'searches' => $row['hits'],
-                'previous' => $previous instanceof DayRange ? $before[$row['term']] ?? 0 : null,
-                'redacted' => str_contains($row['term'], Normalizer::REDACTED),
-            ];
-        }
-
-        usort($rows, static fn (array $a, array $b): int => [$b['searches'], $a['term']] <=> [$a['searches'], $b['term']]);
-        $pages = max(1, (int) ceil(count($rows) / self::PER_PAGE));
+        $pages = max(1, (int) ceil(count($listed) / self::PER_PAGE));
         $page = min(max(1, $page), $pages);
+        $shown = array_slice($listed, ($page - 1) * self::PER_PAGE, self::PER_PAGE);
+
+        $before = $previous instanceof DayRange ? $this->query->searchesFor($previous, array_column($shown, 'term')) : [];
 
         return [
             'from' => $range->from,
             'to' => $range->to,
             'previousFrom' => $previous?->from,
             'previousTo' => $previous?->to,
-            'searches' => $searches,
+            'searches' => $totals['hits'],
             'page' => $page,
             'pages' => $pages,
             'perPage' => self::PER_PAGE,
-            'total' => count($rows),
-            'hidden' => $hidden,
-            'max' => $rows === [] ? 0 : max(array_column($rows, 'searches')),
-            'rows' => array_slice($rows, ($page - 1) * self::PER_PAGE, self::PER_PAGE),
+            'total' => count($listed),
+            'hidden' => $totals['values'] - count($listed),
+            'max' => $listed === [] ? 0 : max(array_column($listed, 'hits')),
+            'rows' => array_map(static fn (array $row): array => [
+                'term' => $row['term'],
+                'searches' => $row['hits'],
+                'previous' => $previous instanceof DayRange ? self::before($before[$row['term']] ?? 0, $threshold) : null,
+                'redacted' => str_contains($row['term'], Normalizer::REDACTED),
+            ], $shown),
         ];
+    }
+
+    /**
+     * A count of the period compared with. One below the threshold was too small to be named
+     * then, and its change would tell it: the value is new.
+     */
+    private static function before(int $hits, int $threshold): int
+    {
+        return $hits >= $threshold ? $hits : 0;
     }
 
     /**
@@ -187,21 +156,21 @@ final readonly class ContentGapsReport
 
     /**
      * @param array<string, int> $hosts host => requests
+     * @param int $total requests from all other sites, also those not among $hosts
      *
      * @return list<array{host: string, hits: int}>
      */
-    private static function hostsOf(array $hosts, int $threshold): array
+    private static function hostsOf(array $hosts, int $total, int $threshold): array
     {
         arsort($hosts);
         $list = [];
-        $other = 0;
+        $other = $total;
         foreach ($hosts as $host => $hits) {
             if ($hits < $threshold) {
-                $other += $hits;
-
                 continue;
             }
 
+            $other -= $hits;
             $list[] = [
                 'host' => (string) $host,
                 'hits' => $hits,

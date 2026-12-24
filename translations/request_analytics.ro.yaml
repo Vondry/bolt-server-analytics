@@ -161,6 +161,8 @@
 
 # API
 'The CSRF token is not valid. Reload the page.': 'Tokenul CSRF nu este valid. Reîncărcați pagina.'
+'Your session has expired. Reload the page.': 'Sesiunea ta a expirat. Reîncarcă pagina.'
+'Details since %date%; of the days before, only the totals are kept.': 'Detalii din %date%; pentru zilele anterioare se păstrează doar totalurile.'
 'The Request Analytics tables are missing. Run %commands%.': 'Lipsesc tabelele Request Analytics. Rulați %commands%.'
 'Request Analytics failed; see the log for details.': 'Request Analytics a eșuat; consultați jurnalul pentru detalii.'
 'Change of the share against the period compared with; the tick on a bar is the share then.': 'Schimbarea ponderii față de perioada comparată; semnul de pe bară este ponderea de atunci.'
