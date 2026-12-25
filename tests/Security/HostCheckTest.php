@@ -94,9 +94,11 @@ final class HostCheckTest extends TestCase
 
         self::assertCount(3, $priorities);
         $dispatcher = new EventDispatcher();
-        $symfony = new ValidateRequestListener();
-        $dispatcher->addSubscriber($symfony);
-        $check = $dispatcher->getListenerPriority(KernelEvents::REQUEST, $symfony->onKernelRequest(...));
+        $dispatcher->addSubscriber(new ValidateRequestListener());
+        $listeners = $dispatcher->getListeners(KernelEvents::REQUEST);
+        self::assertCount(1, $listeners);
+        // As the dispatcher holds it: it does not find a listener by a closure of the same method.
+        $check = $dispatcher->getListenerPriority(KernelEvents::REQUEST, $listeners[0]);
         self::assertNotNull($check);
         foreach ($priorities as $class => $priority) {
             self::assertLessThan($check, $priority, $class);
