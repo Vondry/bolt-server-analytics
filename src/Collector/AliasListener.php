@@ -31,9 +31,12 @@ use TomVondracek\RequestAnalytics\Diagnostics\FailureReporter;
 final readonly class AliasListener
 {
     /**
-     * Before routing (the router listener has 32).
+     * Before routing (the router listener has 32), and after Symfony has
+     * checked the `Host` (ValidateRequestListener has 256): getHost() throws
+     * for an untrusted one only once in a request. Asking for it first, and
+     * catching that, would switch `framework.trusted_hosts` off.
      */
-    public const PRIORITY = 256;
+    public const PRIORITY = 255;
 
     public function __construct(
         private ConfigLoader $configLoader,

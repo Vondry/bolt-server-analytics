@@ -23,6 +23,14 @@ final readonly class Throttle
     private const PRUNE_AFTER_SECONDS = 86_400;
 
     /**
+     * How often old markers are looked for, at most: that reads the whole
+     * directory. The mtime of PRUNED is the last time.
+     */
+    private const PRUNE_EVERY_SECONDS = 3600;
+
+    private const PRUNED = '.pruned';
+
+    /**
      * @param bool $apcu use APCu when it is enabled; false: always the marker files
      */
     public function __construct(
@@ -76,6 +84,15 @@ final readonly class Throttle
 
     private static function prune(string $directory, int $olderThan): void
     {
+        $pruned = $directory . '/' . self::PRUNED;
+        clearstatcache(true, $pruned);
+        $last = @filemtime($pruned);
+        if ($last !== false && time() - $last < self::PRUNE_EVERY_SECONDS) {
+            return;
+        }
+
+        @touch($pruned);
+        PrivateFiles::restrict($pruned);
         $names = @scandir($directory);
         foreach ($names === false ? [] : $names as $name) {
             $file = $directory . '/' . $name;

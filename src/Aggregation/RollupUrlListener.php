@@ -43,7 +43,7 @@ final readonly class RollupUrlListener
     /**
      * Before routing (32) and the firewall (8), after the alias redirect.
      */
-    public const PRIORITY = 255;
+    public const PRIORITY = 254;
 
     /**
      * The longest a rollup of the URL runs: below the time limit of PHP on
