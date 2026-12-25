@@ -74,7 +74,7 @@ final readonly class ContentGapsReport
             'previousFrom' => $previous?->from,
             'previousTo' => $previous?->to,
             'requests' => $totals['hits'],
-            'previousRequests' => $previous instanceof DayRange ? $this->query->missingTotals($previous)['hits'] : null,
+            'previousRequests' => $previous instanceof DayRange ? $this->query->missingRequests($previous) : null,
             'page' => $page,
             'pages' => $pages,
             'perPage' => self::PER_PAGE,

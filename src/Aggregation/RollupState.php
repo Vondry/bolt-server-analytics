@@ -73,6 +73,18 @@ final readonly class RollupState
     }
 
     /**
+     * Locks the row until the commit, as touch() does, for work that is no
+     * rollup. First in the transaction: whoever changes the aggregates waits
+     * here for the others, on every server, and never the other way round.
+     */
+    public function lock(): void
+    {
+        $this->database->connection()->executeStatement(sprintf('UPDATE %s SET id = id WHERE id = :id', $this->tables->state()), [
+            'id' => self::ID,
+        ]);
+    }
+
+    /**
      * Site timezone, `Y-m-d`; null before the first cleanup.
      */
     public function lastPurgeDay(): ?string

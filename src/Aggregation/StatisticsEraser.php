@@ -21,7 +21,9 @@ use TomVondracek\RequestAnalytics\Storage\TableNames;
  * the hour, the other tables only the day), so an hour already counted into a
  * day cannot be taken out of it again.
  *
- * Holds the rollup lock, so no rollup moves rows meanwhile. The rows are
+ * Holds the rollup lock, so no rollup of this server moves rows meanwhile, and
+ * the lock of the state row, so none of another server adds to the aggregates
+ * what was just deleted. The rows are
  * deleted in one transaction: all of the period or nothing. On SQLite the
  * freed pages are overwritten (`secure_delete`), so the statistics are not
  * left in the file.
@@ -156,9 +158,11 @@ final readonly class StatisticsEraser
             ...array_map(static fn (Aggregate $aggregate): string => $aggregate->table, $this->aggregates->all()),
         ];
 
+        $this->state->ensure();
         $this->database->connection()->beginTransaction();
 
         try {
+            $this->state->lock();
             $rows = 0;
             foreach ($tables as $table) {
                 // DELETE, not TRUNCATE: MySQL commits a TRUNCATE at once.
@@ -169,7 +173,6 @@ final readonly class StatisticsEraser
                     ]);
             }
 
-            $this->state->ensure();
             $this->state->erase($from, $today);
 
             $this->database->connection()->commit();

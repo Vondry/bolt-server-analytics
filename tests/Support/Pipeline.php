@@ -105,7 +105,7 @@ final readonly class Pipeline
         return new RollupState($this->analyticsDatabase(), $this->database->tables);
     }
 
-    public function rollupService(): RollupService
+    public function rollupService(?DailyCap $dailyCap = null): RollupService
     {
         return new RollupService(
             $this->project->configLoader(),
@@ -117,16 +117,17 @@ final readonly class Pipeline
             $this->state(),
             $this->project->siteTime(),
             $this->project->dir,
-            $this->dailyCap(),
+            $dailyCap ?? $this->dailyCap(),
         );
     }
 
     /**
      * @param int $maxRows rows of a day in one table
+     * @param int $oldMaxRows missing pages of a day that is long past
      */
-    public function dailyCap(int $maxRows = DailyCap::MAX_ROWS): DailyCap
+    public function dailyCap(int $maxRows = DailyCap::MAX_ROWS, int $oldMaxRows = DailyCap::OLD_MAX_ROWS): DailyCap
     {
-        return new DailyCap($this->analyticsDatabase(), $this->database->tables, $maxRows);
+        return new DailyCap($this->analyticsDatabase(), $this->database->tables, $maxRows, $oldMaxRows);
     }
 
     public function eraser(int $lockWaitMs = 0): StatisticsEraser

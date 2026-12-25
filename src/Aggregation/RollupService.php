@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Aggregation;
 
+use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Doctrine\DBAL\ParameterType;
@@ -89,7 +90,7 @@ final readonly class RollupService
             $this->state->ensure();
             $this->spoolIngestor->ingest($deadline);
             $processed = $this->aggregate($config, $deadline);
-            $this->purge($config);
+            $this->purge($config, $deadline);
         } finally {
             $lock->release();
         }
@@ -246,12 +247,18 @@ final readonly class RollupService
     }
 
     /**
-     * Once a day: deletes detailed aggregates older than
+     * Once a day, within the time budget: adds up the rows a flood of made-up
+     * values added (DailyCap), and deletes detailed aggregates older than
      * `privacy.retention_months` (the daily totals stay: the trend compares
-     * up to three years), and the rows a flood of made-up values added
-     * (DailyCap). Also forgets positions of spool files that were left behind.
+     * up to three years). Also forgets positions of spool files that were left
+     * behind.
+     *
+     * In small steps, each committed on its own. After a step that changed
+     * something past the deadline the next rollup goes on: what is done has
+     * nothing left to do then. So a big cleanup ends, also where PHP stops a
+     * request after some seconds.
      */
-    private function purge(RequestAnalyticsConfig $config): void
+    private function purge(RequestAnalyticsConfig $config, int|float $deadline): void
     {
         $today = $this->siteTime->now()
             ->format('Y-m-d');
@@ -263,25 +270,52 @@ final readonly class RollupService
         // A debug dump that has ended goes some days after its last line.
         $this->debugDump?->cleanUp();
 
-        $this->database->connection()->beginTransaction();
+        foreach ($this->purgeSteps($config, $today) as $step) {
+            if ($this->alone($step) > 0 && hrtime(true) >= $deadline) {
+                return;
+            }
+        }
+
+        $this->state->purged($today);
+    }
+
+    /**
+     * @return iterable<Closure(): int> each gives the rows it removed
+     */
+    private function purgeSteps(RequestAnalyticsConfig $config, string $today): iterable
+    {
+        yield from $this->dailyCap->steps($today);
+
+        $cutoff = $config->firstDetailedDay($today);
+        foreach ($cutoff === null ? [] : $this->aggregates->detailed() as $aggregate) {
+            yield fn (): int => (int) $this->database->connection()->executeStatement(sprintf('DELETE FROM %s WHERE day < :cutoff', $aggregate->table), [
+                'cutoff' => $cutoff,
+            ]);
+        }
+
+        yield from $this->dailyCap->stepsOfOldDays($today);
+    }
+
+    /**
+     * Runs $work in a transaction of its own, while no rollup of another
+     * server changes the aggregates.
+     *
+     * @param Closure(): int $work
+     */
+    private function alone(Closure $work): int
+    {
+        $connection = $this->database->connection();
+        $connection->beginTransaction();
 
         try {
-            $this->dailyCap->apply($today);
+            $this->state->lock();
+            $result = $work();
+            $connection->commit();
 
-            $cutoff = $config->firstDetailedDay($today);
-            if ($cutoff !== null) {
-                foreach ($this->aggregates->detailed() as $aggregate) {
-                    $this->database->connection()->executeStatement(sprintf('DELETE FROM %s WHERE day < :cutoff', $aggregate->table), [
-                        'cutoff' => $cutoff,
-                    ]);
-                }
-            }
-
-            $this->state->purged($today);
-            $this->database->connection()->commit();
+            return $result;
         } catch (Throwable $exception) {
-            if ($this->database->connection()->isTransactionActive()) {
-                $this->database->connection()->rollBack();
+            if ($connection->isTransactionActive()) {
+                $connection->rollBack();
             }
 
             throw $exception;

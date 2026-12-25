@@ -339,6 +339,124 @@ final class RollupServiceTest extends TestCase
         self::assertSame([], $this->rows($this->pipeline->database->tables->pages()));
     }
 
+    /**
+     * After a flood the cleanup can take longer than PHP lets a request run. It goes on where it
+     * stopped, however short the time, and keeps what it has done.
+     */
+    public function testCleanupStopsAtTheTimeBudgetAndTheNextRunContinues(): void
+    {
+        $this->pipeline->project->configure([
+            'aggregation' => [
+                'time_budget_ms' => 0,
+            ],
+        ]);
+        foreach (['2026-11-11', '2026-11-12'] as $day) {
+            for ($index = 1; $index <= 5; ++$index) {
+                $this->pipeline->notFound($day, '/random-' . $index, 1);
+            }
+        }
+        $this->pipeline->pages('2020-01-01', '/old', 1);
+        $service = $this->pipeline->rollupService($this->pipeline->dailyCap(3));
+        $tables = $this->pipeline->database->tables;
+        $left = fn (): array => [$this->pipeline->database->count($tables->notFound()), $this->pipeline->database->count($tables->pages()), $this->pipeline->state()->lastPurgeDay()];
+
+        $service->rollup();
+        self::assertSame([6, 1, null], $left(), 'the newest day');
+        $service->rollup();
+        self::assertSame([2, 1, null], $left(), 'the day before');
+        $service->rollup();
+        self::assertSame([2, 0, null], $left(), 'the retention');
+        $service->rollup();
+        self::assertSame([2, 0, '2026-11-13'], $left(), 'nothing was left to do');
+    }
+
+    /**
+     * A rollup of another server does not see the file lock of this one: the row of `ra_state`,
+     * locked first, keeps it from adding to a day that is being rewritten, which would be lost.
+     */
+    public function testCleanupLocksOutTheRollupOfAnotherServer(): void
+    {
+        for ($index = 1; $index <= 5; ++$index) {
+            $this->pipeline->notFound('2026-11-12', '/random-' . $index, 1);
+        }
+        $database = $this->pipeline->database;
+        $failure = $this->rollupElsewhereAfter('~^SELECT COUNT\(\*\) FROM bolt_ra_not_found WHERE day~');
+
+        $this->pipeline->rollupService($this->pipeline->dailyCap(3))
+            ->rollup();
+
+        self::assertStringContainsStringIgnoringCase('lock', (string) $failure()?->getMessage());
+        self::assertSame(1, $database->count($database->tables->notFound()));
+    }
+
+    /**
+     * The same while statistics are deleted: a chunk committed meanwhile would bring them back.
+     */
+    public function testDeletingLocksOutTheRollupOfAnotherServer(): void
+    {
+        $this->pipeline->pages('2026-11-13', '/program', 1);
+        $failure = $this->rollupElsewhereAfter('~^DELETE FROM bolt_ra_pages~');
+
+        $this->pipeline->eraser()
+            ->erase(1);
+
+        self::assertStringContainsStringIgnoringCase('lock', (string) $failure()?->getMessage());
+    }
+
+    /**
+     * Has another connection begin a chunk, as a rollup of another server does, right after a statement.
+     *
+     * @return Closure(): ?Throwable what became of it
+     */
+    private function rollupElsewhereAfter(string $statement): Closure
+    {
+        $database = $this->pipeline->database;
+        $elsewhere = $database->secondConnection();
+        if (! $elsewhere instanceof Connection) {
+            self::markTestSkipped('Needs a database server (RA_TEST_DATABASE_URL): a SQLite file has one server.');
+        }
+
+        $elsewhere->executeStatement($database->isMysql() ? 'SET SESSION innodb_lock_wait_timeout = 1' : "SET lock_timeout = '1s'");
+        $failure = null;
+        $database->log->after($statement, static function () use ($elsewhere, $database, &$failure): void {
+            try {
+                $elsewhere->executeStatement(sprintf("UPDATE %s SET last_rollup_at = '2026-11-13 10:00:00' WHERE id = 1", $database->tables->state()));
+            } catch (Throwable $exception) {
+                $failure = $exception;
+            }
+        });
+
+        return static function () use (&$failure): ?Throwable {
+            return $failure;
+        };
+    }
+
+    /**
+     * On any platform: the lock comes before anything is changed.
+     */
+    public function testStateRowIsLockedFirst(): void
+    {
+        $this->pipeline->state()
+            ->ensure();
+        $this->pipeline->pages('2020-01-01', '/old', 1);
+        $log = $this->pipeline->database->log;
+
+        $log->clear();
+        $this->pipeline->eraser()
+            ->erase(1);
+        self::assertStringStartsWith('UPDATE bolt_ra_state SET id = id', $log->matching('~^(?:UPDATE|DELETE|INSERT)~')[0] ?? '');
+
+        $log->clear();
+        $this->pipeline->rollupService()
+            ->rollup();
+        $changes = $log->matching('~^(?:UPDATE bolt_ra_state SET id|DELETE FROM bolt_ra_(?!spool)|INSERT)~');
+        self::assertCount(20, $changes, 'ten tables with details, each in a transaction of its own');
+        foreach (array_chunk($changes, 2) as [$lock, $delete]) {
+            self::assertStringStartsWith('UPDATE bolt_ra_state', $lock);
+            self::assertStringStartsWith('DELETE', $delete);
+        }
+    }
+
     public function testRetentionOfZeroKeepsEverything(): void
     {
         $this->pipeline->project->configure([

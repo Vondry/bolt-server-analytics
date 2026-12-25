@@ -96,6 +96,15 @@ final readonly class ContentGapsQuery
     }
 
     /**
+     * Requests for missing pages: missingTotals() without the pages, which
+     * take most of its time to tell apart.
+     */
+    public function missingRequests(DayRange $range): int
+    {
+        return self::int($this->rows('SELECT SUM(hits) AS hits FROM %s WHERE day >= :from AND day <= :to', $this->tables->notFound(), $range, [])[0]['hits'] ?? null);
+    }
+
+    /**
      * Search terms, most searched first; at most TopRows::LIMIT.
      *
      * @return list<array{term: string, hits: int}>

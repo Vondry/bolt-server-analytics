@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Aggregation;
 
+use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Doctrine\DBAL\ParameterType;
+use TomVondracek\RequestAnalytics\Insight\InsightContext;
 use TomVondracek\RequestAnalytics\Query\TopRows;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 use TomVondracek\RequestAnalytics\Storage\TableNames;
@@ -26,7 +28,13 @@ use TomVondracek\RequestAnalytics\Storage\TableNames;
  * The daily totals (`ra_daily`) hold no values.
  *
  * Runs once a day with the retention cleanup, on the days before today that
- * a backlog of the spool can still reach.
+ * a backlog of the spool can still reach: a table and day at a time, so the
+ * cleanup can stop in between.
+ *
+ * Missing pages are what a flood leaves most of, and an old one that was asked
+ * for once tells nothing any more. So once a day is older than any window of
+ * the insights, it keeps only OLD_MAX_ROWS of them: else a year of a permanent
+ * flood is two million rows, and the card about it takes seconds.
  */
 final readonly class DailyCap
 {
@@ -34,6 +42,16 @@ final readonly class DailyCap
      * Rows of a day in one table.
      */
     public const MAX_ROWS = 5000;
+
+    /**
+     * Missing pages of a day once it is older than OLD_AFTER_DAYS.
+     */
+    public const OLD_MAX_ROWS = 500;
+
+    /**
+     * The longest window of the insights.
+     */
+    private const OLD_AFTER_DAYS = InsightContext::STRUCTURAL_DAYS;
 
     /**
      * Days before today that are checked: longer than a backlog of the spool
@@ -50,35 +68,64 @@ final readonly class DailyCap
         private AnalyticsDatabase $database,
         private TableNames $tables,
         private int $maxRows = self::MAX_ROWS,
+        private int $oldMaxRows = self::OLD_MAX_ROWS,
     ) {
     }
 
     /**
+     * What is to be done for the days before today, one table and day each. A
+     * step runs in a transaction of its own; one that ran has nothing left to
+     * do the next time.
+     *
      * @param string $today Y-m-d, site timezone; today itself is not checked
      *
-     * @return int rows that became a part of "other"
+     * @return iterable<Closure(): int> each gives the number of rows that became a part of "other"
      */
-    public function apply(string $today): int
+    public function steps(string $today): iterable
     {
-        $from = self::daysBefore($today, self::DAYS_CHECKED);
-        $folded = 0;
-
         foreach ($this->tables() as $table => [$columns, $other]) {
-            // The table names and the limit are the extension's own.
-            $days = $this->database->connection()->fetchFirstColumn(sprintf('SELECT day FROM %s WHERE day >= :from AND day < :today GROUP BY day HAVING COUNT(*) > %d', $table, $this->maxRows), [
-                'from' => $from,
-                'today' => $today,
-            ]);
+            yield from $this->stepsOf($table, $columns, $other, $this->maxRows, self::daysBefore($today, self::DAYS_CHECKED), $today);
+        }
+    }
 
-            foreach ($days as $day) {
-                if (is_string($day)) {
-                    // Y-m-d; MySQL may add a time to a DATE in some drivers.
-                    $folded += $this->fold($table, $columns, $other, mb_substr($day, 0, 10));
-                }
+    /**
+     * The same for the missing pages of days older than OLD_AFTER_DAYS.
+     *
+     * @return iterable<Closure(): int>
+     */
+    public function stepsOfOldDays(string $today): iterable
+    {
+        $table = $this->tables->notFound();
+        [$columns, $other] = $this->tables()[$table];
+
+        yield from $this->stepsOf($table, $columns, $other, $this->oldMaxRows, '1000-01-01', self::daysBefore($today, self::OLD_AFTER_DAYS));
+    }
+
+    /**
+     * The newest first: the hits of a value are counted over the days before,
+     * which must not have lost it yet.
+     *
+     * @param non-empty-list<string> $columns
+     * @param array<string, string> $other
+     * @param string $from first day
+     * @param string $until the day after the last
+     *
+     * @return iterable<Closure(): int>
+     */
+    private function stepsOf(string $table, array $columns, array $other, int $maxRows, string $from, string $until): iterable
+    {
+        // The table names and the limit are the extension's own.
+        $days = $this->database->connection()->fetchFirstColumn(sprintf('SELECT day FROM %s WHERE day >= :from AND day < :until GROUP BY day HAVING COUNT(*) > %d ORDER BY day DESC', $table, $maxRows), [
+            'from' => $from,
+            'until' => $until,
+        ]);
+
+        foreach ($days as $day) {
+            if (is_string($day)) {
+                // Y-m-d; MySQL may add a time to a DATE in some drivers.
+                yield fn (): int => $this->fold($table, $columns, $other, mb_substr($day, 0, 10), $maxRows);
             }
         }
-
-        return $folded;
     }
 
     /**
@@ -86,13 +133,18 @@ final readonly class DailyCap
      * of the columns that "other" keeps. (Deleting the rest in place needs a
      * subquery on the same table, which MySQL refuses.)
      *
-     * @param list<string> $columns
+     * @param non-empty-list<string> $columns
      * @param array<string, string> $other
      */
-    private function fold(string $table, array $columns, array $other, string $day): int
+    private function fold(string $table, array $columns, array $other, string $day, int $maxRows): int
     {
         $before = $this->count($table, $day);
-        $kept = $this->kept($table, $columns, $other, $day);
+        if ($before <= $maxRows) {
+            // Another server was here first.
+            return 0;
+        }
+
+        $kept = $this->kept($table, $columns, $other, $day, $maxRows);
         $keep = array_values(array_diff($columns, array_keys($other)));
 
         $rest = [];
@@ -146,7 +198,7 @@ final readonly class DailyCap
      *
      * @return list<array<string, mixed>>
      */
-    private function kept(string $table, array $columns, array $other, string $day): array
+    private function kept(string $table, array $columns, array $other, string $day, int $maxRows): array
     {
         $condition = implode(' AND ', array_map(static fn (string $column): string => sprintf('w.%1$s = d.%1$s', $column), $columns));
         // An "other" row of an earlier run is added up again.
@@ -165,7 +217,7 @@ final readonly class DailyCap
         ];
 
         // Room for the "other" rows, of which there are as many as channels at most.
-        $limit = max(1, $this->maxRows - ($other === [] ? 0 : $this->others($table, array_diff($columns, array_keys($other)), $day)));
+        $limit = max(1, $maxRows - ($other === [] ? 0 : $this->others($table, array_diff($columns, array_keys($other)), $day)));
         $tooMany = $this->database->connection()->fetchOne(sprintf('SELECT w.total %s ORDER BY w.total DESC LIMIT 1 OFFSET %d', $ranked, $limit), $parameters);
 
         return $this->database->connection()->fetchAllAssociative(
