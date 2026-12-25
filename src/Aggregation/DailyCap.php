@@ -200,35 +200,35 @@ final readonly class DailyCap
      */
     private function kept(string $table, array $columns, array $other, string $day, int $maxRows): array
     {
-        $condition = implode(' AND ', array_map(static fn (string $column): string => sprintf('w.%1$s = d.%1$s', $column), $columns));
         // An "other" row of an earlier run is added up again.
         $marker = array_search(TopRows::OTHER, $other, true);
-        $ranked = sprintf(
-            'FROM %1$s d JOIN (SELECT %2$s, SUM(hits) AS total FROM %1$s WHERE day >= :from AND day <= :day GROUP BY %2$s) w ON %3$s WHERE d.day = :day AND d.%4$s <> :other',
-            $table,
+        // Room for the "other" rows, of which there are as many as channels at most.
+        $limit = max(1, $maxRows - ($other === [] ? 0 : $this->others($table, array_diff($columns, array_keys($other)), $day)));
+
+        // One pass over the window: a flooded day has hundreds of thousands of rows.
+        $ranked = $this->database->connection()->fetchAllAssociative(sprintf(
+            'SELECT %1$s, SUM(CASE WHEN day = :day THEN hits ELSE 0 END) AS day_hits, SUM(hits) AS total FROM %2$s WHERE day >= :from AND day <= :day AND %3$s <> :other GROUP BY %1$s HAVING SUM(CASE WHEN day = :day THEN 1 ELSE 0 END) > 0 ORDER BY SUM(hits) DESC LIMIT %4$d',
             self::list($columns),
-            $condition,
-            $marker === false ? $columns[0] : $marker
-        );
-        $parameters = [
+            $table,
+            $marker === false ? $columns[0] : $marker,
+            $limit + 1,
+        ), [
             'from' => self::daysBefore($day, self::WINDOW_DAYS - 1),
             'day' => $day,
             'other' => TopRows::OTHER,
-        ];
+        ]);
+        $tooMany = self::int($ranked[$limit]['total'] ?? null);
 
-        // Room for the "other" rows, of which there are as many as channels at most.
-        $limit = max(1, $maxRows - ($other === [] ? 0 : $this->others($table, array_diff($columns, array_keys($other)), $day)));
-        $tooMany = $this->database->connection()->fetchOne(sprintf('SELECT w.total %s ORDER BY w.total DESC LIMIT 1 OFFSET %d', $ranked, $limit), $parameters);
+        $kept = [];
+        foreach ($ranked as $row) {
+            if (self::int($row['total'] ?? null) > $tooMany) {
+                $row['hits'] = $row['day_hits'];
+                unset($row['day_hits'], $row['total']);
+                $kept[] = $row;
+            }
+        }
 
-        return $this->database->connection()->fetchAllAssociative(
-            sprintf('SELECT %s, d.hits %s AND w.total > :total', self::list(array_map(static fn (string $column): string => 'd.' . $column, $columns)), $ranked),
-            $parameters + [
-                'total' => self::int($tooMany),
-            ],
-            [
-                'total' => ParameterType::INTEGER,
-            ]
-        );
+        return $kept;
     }
 
     /**
