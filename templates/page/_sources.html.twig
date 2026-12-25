@@ -112,7 +112,7 @@
                     <dd><code>{{ site }}/?utm_source=facebook&amp;utm_medium=social&amp;utm_campaign=autumn-sale</code></dd>
                 </dl>
                 <p>{{ 'Google Ads: auto-tagging adds gclid, counted as Paid search from google_ads. To see campaign names, add this as the final URL suffix:'|trans({}, domain) }}<br><code>utm_source=google&amp;utm_medium=cpc&amp;utm_campaign={campaignid}</code></p>
-                <p>{{ 'Meta ads (Facebook, Instagram): fbclid is added automatically, counted as Social from meta. To see campaign names, add this to the URL parameters of the ad:'|trans({}, domain) }}<br><code>utm_source=facebook&amp;utm_medium=paid_social&amp;utm_campaign={{ '{{campaign.name}}' }}</code></p>
+                <p>{{ 'Meta ads (Facebook, Instagram): fbclid is added automatically, counted as Social from facebook / instagram / meta. To see campaign names, add this to the URL parameters of the ad:'|trans({}, domain) }}<br><code>utm_source=facebook&amp;utm_medium=paid_social&amp;utm_campaign={{ '{{campaign.name}}' }}</code></p>
                 <p>{{ 'Sklik (Seznam): auto-tagging adds utm_source=seznam and utm_medium=cpc, counted as Paid search from seznam. Without auto-tagging, sznclid is counted the same way.'|trans({}, domain) }}</p>
                 <p>{{ 'utm_medium decides the channel: cpc, ppc or paid → Paid search, from a social network → Social; social → Social; email or newsletter → Email; display, banner or cpm → Display; affiliate → Affiliate; organic → Organic search; referral → Referral; anything else → Campaign. Without utm_medium, utm_source decides: an AI assistant, a social network, a search engine or a newsletter, otherwise Campaign.'|trans({}, domain) }}</p>
             </details>

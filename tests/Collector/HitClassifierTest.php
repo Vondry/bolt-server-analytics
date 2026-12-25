@@ -15,6 +15,7 @@ use TomVondracek\RequestAnalytics\Tests\Support\Requests;
 final class HitClassifierTest extends TestCase
 {
     private const SITE = 'https://rockfest-kurim.cz';
+    private const ACCEPT_CHROMIUM = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7';
 
     private Project $project;
 
@@ -324,6 +325,174 @@ final class HitClassifierTest extends TestCase
     public function testClientWhoseHeadersContradictItsUserAgentIsABot(string $url, array $headers): void
     {
         self::assertSame(HitClassifier::BOT_DISGUISED, $this->classify(Requests::browser($url, $headers))?->bot);
+    }
+
+    /**
+     * One thing the browser of the User-Agent never sends is enough.
+     *
+     * @param array<string, string|null> $headers
+     */
+    #[DataProvider('impossible')]
+    public function testWhatTheBrowserNeverSendsMakesABot(array $headers): void
+    {
+        self::assertSame(HitClassifier::BOT_DISGUISED, $this->classify(Requests::browser(self::SITE . '/', $headers))?->bot);
+        self::assertNull($this->project->classifier()->classifyAliasHop(Requests::browser('https://rockfestkurim.cz/', $headers)), 'nor a visitor of an alias');
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string|null>}>
+     */
+    public static function impossible(): iterable
+    {
+        yield 'Safari that accepts signed exchanges' => [[
+            'User-Agent' => Requests::SAFARI_IPHONE,
+            'Accept' => self::ACCEPT_CHROMIUM,
+        ]];
+        yield 'Firefox that accepts signed exchanges' => [[
+            'User-Agent' => Requests::FIREFOX_LINUX,
+            'Accept' => self::ACCEPT_CHROMIUM,
+        ]];
+        yield 'a page opened without accepting HTML' => [[
+            'Accept' => '*/*',
+        ]];
+        yield 'a page opened as JSON' => [[
+            'Accept' => 'application/json,text/plain,*/*;q=0.8',
+        ]];
+        yield 'Referer without a path' => [[
+            'Referer' => 'https://www.google.com',
+            'Sec-Fetch-Site' => 'cross-site',
+        ]];
+        yield 'Referer without a path, with a port' => [[
+            'User-Agent' => Requests::SAFARI_IPHONE,
+            'Referer' => 'http://rockfest-kurim.cz:80',
+        ]];
+    }
+
+    /**
+     * What looks alike, but real browsers and apps do send: they stay
+     * visitors. The last three are no rules on purpose, see HitClassifier::bot().
+     *
+     * @param array<string, string|null> $headers
+     */
+    #[DataProvider('possible')]
+    public function testWhatABrowserMaySendMakesNoBot(array $headers): void
+    {
+        self::assertSame(Hit::KIND_PAGEVIEW, $this->classify(Requests::browser(self::SITE . '/', $headers))?->kind);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string|null>}>
+     */
+    public static function possible(): iterable
+    {
+        yield 'Chrome accepts signed exchanges' => [[
+            'Accept' => self::ACCEPT_CHROMIUM,
+        ]];
+        yield 'Chrome on iOS may be built on Chromium in the EU' => [[
+            'User-Agent' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.6723.90 Mobile/15E148 Safari/604.1',
+            'Accept' => self::ACCEPT_CHROMIUM,
+        ]];
+        yield 'no Accept at all: removed by a proxy' => [[
+            'Accept' => null,
+        ]];
+        yield 'a Referer without a path from an app' => [[
+            'User-Agent' => 'Mozilla/5.0 (Linux; Android 13; Pixel 7; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/115.0.5790.166 Mobile Safari/537.36',
+            'Referer' => 'http://m.facebook.com',
+            'Sec-Fetch-Site' => 'cross-site',
+        ]];
+        yield 'an Android app as Referer has no path' => [[
+            'Referer' => 'android-app://com.google.android.gm',
+            'Sec-Fetch-Site' => 'cross-site',
+        ]];
+        yield 'no rule: Chrome without image/apng, should it go the way of Firefox 132' => [[
+            'Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        ]];
+        yield 'no rule: a page opened by an app, with the page it was on' => [[
+            'Referer' => 'https://www.google.com/',
+            'Sec-Fetch-Site' => 'none',
+        ]];
+        yield 'no rule: a Referer with the search of Google' => [[
+            'Referer' => 'https://www.google.com/search?q=rockfest',
+            'Sec-Fetch-Site' => 'cross-site',
+        ]];
+    }
+
+    /**
+     * A User-Agent without a bot's name does not hide what else the client
+     * says about itself.
+     */
+    public function testAProgramThatSignsOrIsHeadlessKeepsItsFamily(): void
+    {
+        self::assertSame('gptbot', $this->classify(Requests::browser(self::SITE . '/', [
+            'User-Agent' => 'AcmeAgent/1.0',
+            'Signature-Agent' => '"https://chatgpt.com"',
+        ]))?->bot);
+        self::assertSame(HitClassifier::BOT_HEADLESS, $this->classify(Requests::browser(self::SITE . '/', [
+            'User-Agent' => 'android',
+            'Sec-CH-UA' => '"Chromium";v="156", "HeadlessChrome";v="156", "Not:A-Brand";v="8"',
+        ]))?->bot);
+        self::assertSame('googlebot', $this->classify(Requests::browser(self::SITE . '/', [
+            'User-Agent' => Requests::GOOGLEBOT,
+            'Sec-CH-UA' => '"Chromium";v="156", "HeadlessChrome";v="156", "Not:A-Brand";v="8"',
+        ]))?->bot, 'a name says more than "headless"');
+    }
+
+    /**
+     * @param array<string, string|null> $headers
+     */
+    #[DataProvider('tabs')]
+    public function testTabLoadedAgainIsNoPageView(array $headers, bool $counted): void
+    {
+        $hit = $this->classify(Requests::browser(self::SITE . '/program', $headers + [
+            'User-Agent' => Requests::SAFARI_IPHONE,
+            'Referer' => self::SITE . '/kapely',
+            'Sec-Fetch-Site' => 'cross-site',
+            'Sec-Fetch-User' => null,
+        ]));
+
+        self::assertSame($counted, $hit instanceof Hit);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string|null>, bool}>
+     */
+    public static function tabs(): iterable
+    {
+        yield 'Safari on iPhone' => [[], false];
+        yield 'Safari on macOS' => [[
+            'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+        ], false];
+        yield 'Chrome on iPhone' => [[
+            'User-Agent' => 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_2_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/159.0.8154.57 Mobile/15E148 Safari/604.1',
+        ], false];
+        yield 'of a visitor who opted out' => [[
+            'Sec-GPC' => '1',
+        ], false];
+        yield 'a click on the site' => [[
+            'Sec-Fetch-Site' => 'same-origin',
+        ], true];
+        yield 'from another site' => [[
+            'Referer' => 'https://www.kurim.cz/akce',
+        ], true];
+        yield 'without a Referer' => [[
+            'Referer' => null,
+        ], true];
+        yield 'without fetch metadata' => [[
+            'Sec-Fetch-Site' => null,
+        ], true];
+        yield 'from http to https: cross-site for any click' => [[
+            'Referer' => 'http://rockfest-kurim.cz/kapely',
+        ], true];
+        yield 'from another host of the site' => [[
+            'Referer' => 'https://www.rockfest-kurim.cz/kapely',
+        ], true];
+        yield 'a Referer that is no address' => [[
+            'Referer' => 'https:///kapely',
+        ], true];
+        yield 'Chrome: a click through another site, not known to load tabs like this' => [[
+            'User-Agent' => Requests::CHROME,
+            'Sec-CH-UA' => '"Chromium";v="130", "Google Chrome";v="130", "Not?A_Brand";v="99"',
+        ], true];
     }
 
     /**

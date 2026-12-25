@@ -19,6 +19,10 @@ final readonly class UserAgentInfo
         public ?int $chromiumMajor,
         /** A Firefox or Safari that sends `Sec-Fetch-*` and `Accept-Language` with every page it opens. */
         public bool $sendsFetchMetadata = false,
+        /** A Safari or Firefox: browsers that are never built on Chromium. */
+        public bool $neverChromium = false,
+        /** The web view of an app: the app may write headers itself. */
+        public bool $inApp = false,
     ) {
     }
 }

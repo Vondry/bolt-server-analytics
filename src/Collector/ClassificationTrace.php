@@ -19,6 +19,7 @@ final class ClassificationTrace
     public const NOT_DOCUMENT = 'not a page opened in a browser (Sec-Fetch-Dest/-Mode, or Accept without text/html)';
     public const STATUS = 'status neither 2xx, 304 nor 404';
     public const RELOAD = 'reload (count_reloads: false)';
+    public const RESTORED = 'tab the browser loaded again (Referer of this site, but Sec-Fetch-Site: cross-site)';
     public const OPT_OUT_SKIP = 'GPC or DNT (opt_out_mode: skip)';
     public const ALIAS_NOT_VISITOR = 'alias redirect of a bot or a prefetch';
 

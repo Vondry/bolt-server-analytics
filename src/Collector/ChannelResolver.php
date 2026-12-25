@@ -228,9 +228,27 @@ final class ChannelResolver
     ];
 
     /**
-     * `utm_source` names (without a domain) that name a social network.
+     * Short names in `utm_source` => the name a Referer from the network gets.
+     * Instagram tags the link in a profile `utm_source=ig` by itself. Without
+     * this, one network had up to three rows: `ig` and `instagram`, or `fb`,
+     * `meta` and `facebook`.
      */
-    private const SOCIAL_SOURCES = ['fb', 'ig', 'twitter', 'meta'];
+    private const SOURCE_NAMES = [
+        'ig' => 'instagram',
+        'fb' => 'facebook',
+        'twitter' => 'x',
+    ];
+
+    /**
+     * Sources that are a social network, but no value of SOCIAL_NETWORKS.
+     */
+    private const SOCIAL_SOURCES = ['meta'];
+
+    /**
+     * Top-level domains of private networks and of development (RFC 6761,
+     * RFC 6762, `.internal` of ICANN).
+     */
+    private const PRIVATE_HOST = '~\.(?:localhost|local|test|internal)$~';
 
     /**
      * @param bool $hasAliasMarker the URL carries an alias marker that is listed in the config
@@ -244,18 +262,20 @@ final class ChannelResolver
             return self::fromCampaign($medium, $source, $campaign);
         }
 
+        $referer = mb_trim((string) $request->headers->get('Referer'));
+        $referred = $referer === '' ? null : $this->fromReferer($referer, $request, $config);
+
         foreach (self::CLICK_IDS as $parameter => [$channel, $clickSource]) {
             if (self::query($request, $parameter) !== null) {
-                return new Channel($channel, $clickSource);
+                // Facebook and Instagram both add fbclid; the Referer tells which.
+                return $channel === Channel::SOCIAL && $referred?->channel === Channel::SOCIAL
+                    ? new Channel($channel, $referred->source)
+                    : new Channel($channel, $clickSource);
             }
         }
 
-        $referer = mb_trim((string) $request->headers->get('Referer'));
-        if ($referer !== '') {
-            $channel = $this->fromReferer($referer, $request, $config);
-            if ($channel instanceof Channel) {
-                return $channel;
-            }
+        if ($referred instanceof Channel) {
+            return $referred;
         }
 
         $fetchSite = $request->headers->get('Sec-Fetch-Site');
@@ -291,6 +311,7 @@ final class ChannelResolver
             $known instanceof Channel && $known->source !== '' => Normalizer::campaign($known->source),
             default => Normalizer::campaign($source ?? ''),
         };
+        $sourceName = self::SOURCE_NAMES[$sourceName] ?? $sourceName;
         $campaign = Normalizer::campaign($campaign ?? '');
 
         if ($medium !== null) {
@@ -345,14 +366,36 @@ final class ChannelResolver
         }
 
         $fullHost = mb_rtrim(mb_strtolower($parts['host']), '.');
-        if ($fullHost === $request->getHost() || $config->isOwnHost($fullHost)) {
+        if (self::isSameSite($fullHost, $request->getHost()) || $config->isOwnHost($fullHost)) {
             return new Channel(Channel::INTERNAL, '', '', Normalizer::path(self::withoutBase($parts['path'] ?? '/', $request), $config->routeTemplates));
         }
 
         // No host name (Normalizer::host() gives ''): nothing to say where the visit came from.
         $host = Normalizer::label(Normalizer::host($fullHost));
 
-        return $host === '' ? null : self::fromHost($host);
+        return $host === '' || ! self::isPublicHost($host) ? null : self::fromHost($host);
+    }
+
+    /**
+     * The host of the request with or without `www.`: one site, also when
+     * `own_hosts` is not set. Else it would be its own biggest referral.
+     */
+    private static function isSameSite(string $host, string $requestHost): bool
+    {
+        return preg_replace('/^www\./', '', $host) === preg_replace('/^www\./', '', $requestHost);
+    }
+
+    /**
+     * Whether a site of that name can be out there. Not `localhost:8000` or
+     * `127.0.0.1`, where a developer clicked a link to the live site, a host
+     * of an intranet (which is nobody's business either), or a bare IP
+     * address, which names no site.
+     */
+    private static function isPublicHost(string $host): bool
+    {
+        return str_contains($host, '.')
+            && filter_var($host, FILTER_VALIDATE_IP) === false
+            && preg_match(self::PRIVATE_HOST, $host) !== 1;
     }
 
     /**

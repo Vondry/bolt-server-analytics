@@ -59,7 +59,9 @@ final readonly class InsightFormatter
         'brave' => 'Brave',
         'vivaldi' => 'Vivaldi',
         'duckduckgo' => 'DuckDuckGo',
-        'webview' => 'Android WebView',
+        'seznam' => 'Seznam',
+        // In apps, on Android and iOS.
+        'webview' => 'WebView',
         'chromium' => 'Chromium',
     ];
 

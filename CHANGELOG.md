@@ -6,6 +6,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+The rules for what counts as a visit were checked against every request of two live sites in 30 days. Expect fewer
+page views and visits, and more bots, from the day of the update: on those sites 60 % of the page views were bots.
+Numbers from before stay as they are, so comparisons and the "visits dropped" insight show the difference for a while.
+
+If your config file lists `exclude_paths`, add `'/\.well-known/'` and the extensions `json|webmanifest` to it.
+
+### Added
+
+- `refuse_google_prefetch` (off by default) asks Chrome not to load pages from Google's results in advance, so that
+  all visits from Google can be counted.
+- WEDOS OnLine is listed as a monitoring bot, and Meta's `meta-webindexer`, `meta-externalads` and
+  `meta-externalfetcher` as Meta.
+- The Seznam browser is recognised. Web views in apps on iOS are listed as WebView, like those on Android.
+
+### Changed
+
+- Files for machines (`.json`, `.webmanifest`, `/.well-known/`) are excluded by default. Scanners ask every site for
+  them, and they filled the list of broken links.
+- Visits with `fbclid` are counted as `facebook` or `instagram` when the Referer tells which, and `utm_source=ig`,
+  `fb` and `twitter` as `instagram`, `facebook` and `x`, like visits with a Referer. Older rows keep their names.
+- `localhost`, private hosts and IP addresses are no referring sites.
+
+### Fixed
+
+- Bots counted as visitors: a client that calls itself Safari or Firefox but accepts what only Chromium does, one that
+  opens pages without accepting HTML, one with a Referer no browser writes, and programs without a bot-like name
+  (`ContactFormFinder/1.0`).
+- A tab that a phone loads again by itself is no page view, and no click in the page flow.
+- The site's own address with or without `www.` is no referral when `own_hosts` is not set.
+- A config file without `exclude_paths` or `search_params` uses the defaults, as documented. Before, nothing was
+  excluded and no search was recorded.
+
 ## [1.3.0] - 2026-12-24
 
 ### Security

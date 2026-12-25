@@ -56,7 +56,7 @@ final class ChannelResolverTest extends TestCase
         ] + $crossSite, ['email', '', '', null]];
         // utm_medium as GA4's default channel group reads it.
         yield 'utm e-mail' => [$site . '/?utm_medium=e-mail&utm_source=ecomail', [], ['email', 'ecomail', '', null]];
-        yield 'utm paid-social' => [$site . '/?utm_medium=paid-social&utm_source=fb', [], ['social', 'fb', '', null]];
+        yield 'utm paid-social' => [$site . '/?utm_medium=paid-social&utm_source=fb', [], ['social', 'facebook', '', null]];
         yield 'utm cpc from a social network' => [$site . '/?utm_medium=cpc&utm_source=facebook', [], ['social', 'facebook', '', null]];
         yield 'utm cpm' => [$site . '/?utm_medium=cpm', [], ['display', '', '', null]];
         yield 'utm organic' => [$site . '/?utm_medium=organic&utm_source=google', [], ['organic_search', 'google', '', null]];
@@ -88,7 +88,23 @@ final class ChannelResolverTest extends TestCase
         yield 'msclkid' => [$site . '/?msclkid=abc', [], ['paid_search', 'microsoft_ads', '', null]];
         yield 'fbclid' => [$site . '/?fbclid=abc', [
             'Referer' => 'https://l.facebook.com/',
+        ] + $crossSite, ['social', 'facebook', '', null]];
+        yield 'fbclid of Instagram' => [$site . '/?fbclid=abc', [
+            'Referer' => 'https://l.instagram.com/',
+        ] + $crossSite, ['social', 'instagram', '', null]];
+        yield 'fbclid without a Referer: one of the two' => [$site . '/?fbclid=abc', $crossSite, ['social', 'meta', '', null]];
+        yield 'fbclid in a link somebody copied elsewhere' => [$site . '/?fbclid=abc', [
+            'Referer' => 'https://www.kurim.cz/',
         ] + $crossSite, ['social', 'meta', '', null]];
+        yield 'gclid: an ad, whatever the Referer' => [$site . '/?gclid=abc', [
+            'Referer' => 'https://www.facebook.com/',
+        ] + $crossSite, ['paid_search', 'google_ads', '', null]];
+        yield 'utm source of Instagram itself' => [$site . '/?utm_source=ig&utm_medium=social&utm_content=link_in_bio&fbclid=abc', [
+            'Referer' => 'https://l.instagram.com/',
+        ] + $crossSite, ['social', 'instagram', '', null]];
+        yield 'utm source ig without a medium' => [$site . '/?utm_source=ig', [], ['social', 'instagram', '', null]];
+        yield 'utm source twitter' => [$site . '/?utm_source=Twitter', [], ['social', 'x', '', null]];
+        yield 'utm source meta' => [$site . '/?utm_source=meta&utm_medium=cpc', [], ['social', 'meta', '', null]];
         yield 'ttclid' => [$site . '/?ttclid=abc', [], ['social', 'tiktok', '', null]];
         yield 'li_fat_id' => [$site . '/?li_fat_id=abc', [], ['social', 'linkedin', '', null]];
         yield 'gad_source without gclid' => [$site . '/?gad_source=1', [
@@ -272,12 +288,48 @@ final class ChannelResolverTest extends TestCase
         yield 'referral' => [$site . '/', [
             'Referer' => 'https://WWW.Kurim.cz/akce?id=5',
         ] + $crossSite, ['referral', 'kurim.cz', '', 'kurim.cz']];
+        yield 'a site named like a private one' => [$site . '/', [
+            'Referer' => 'https://local.example/',
+        ] + $crossSite, ['referral', 'local.example', '', 'local.example']];
+        foreach (['http://localhost:8000/', 'http://127.0.0.1:8000/', 'http://192.168.1.10/', 'http://[::1]/', 'https://intranet/', 'https://rockfest.test/', 'http://printer.local/', 'https://wiki.corp.internal/'] as $private) {
+            yield 'no public site: ' . $private => [$site . '/', [
+                'Referer' => $private,
+            ] + $crossSite, ['unknown', '', '', null]];
+        }
         yield 'referer without a host' => [$site . '/', [
             'Referer' => 'about:blank',
         ], ['direct', '', '', null]];
         yield 'referer of another scheme' => [$site . '/', [
             'Referer' => 'ftp://files.example.org/',
         ], ['direct', '', '', null]];
+    }
+
+    /**
+     * `www.` is the same site without `own_hosts`, any other subdomain is not:
+     * a shop or a blog may well be a site of its own.
+     */
+    #[DataProvider('hostsOfTheSite')]
+    public function testTheSiteIsNoReferralOfItself(string $url, string $referer, string $channel, string $source): void
+    {
+        $resolved = (new ChannelResolver())->resolve(Requests::browser($url, [
+            'Referer' => $referer,
+            'Sec-Fetch-Site' => 'same-site',
+        ]), RequestAnalyticsConfig::fromArray([], '/project'));
+
+        self::assertSame([$channel, $source], [$resolved->channel, $resolved->source]);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string, string}>
+     */
+    public static function hostsOfTheSite(): iterable
+    {
+        yield 'the same host' => ['https://rockfest-kurim.cz/', 'https://rockfest-kurim.cz/program', 'internal', ''];
+        yield 'from www' => ['https://rockfest-kurim.cz/', 'https://www.rockfest-kurim.cz/program', 'internal', ''];
+        yield 'to www' => ['https://www.rockfest-kurim.cz/', 'https://ROCKFEST-kurim.cz/program', 'internal', ''];
+        yield 'another subdomain' => ['https://rockfest-kurim.cz/', 'https://shop.rockfest-kurim.cz/', 'referral', 'shop.rockfest-kurim.cz'];
+        yield 'www in the middle' => ['https://rockfest-kurim.cz/', 'https://a.www.rockfest-kurim.cz/', 'referral', 'a.www.rockfest-kurim.cz'];
+        yield 'a site that ends alike' => ['https://rockfest-kurim.cz/', 'https://my-rockfest-kurim.cz/', 'referral', 'my-rockfest-kurim.cz'];
     }
 
     public function testAliasMarkerMakesAVisitDirect(): void

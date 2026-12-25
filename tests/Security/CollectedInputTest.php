@@ -43,6 +43,8 @@ final class CollectedInputTest extends TestCase
         $this->pipeline = new Pipeline();
         $this->logger = new MemoryLogger();
         $this->pipeline->project->configure([
+            // Every payload has to reach the statistics, also one that looks like a file.
+            'exclude_paths' => [],
             'search_params' => ['searchTerm', 'q'],
             'aliases' => [
                 // Tag mode: the marker comes from the URL.

@@ -55,6 +55,7 @@ use TomVondracek\RequestAnalytics\Aggregation\VisitRollupListener;
 use TomVondracek\RequestAnalytics\Collector\AliasListener;
 use TomVondracek\RequestAnalytics\Collector\CollectListener;
 use TomVondracek\RequestAnalytics\Collector\HitClassifier;
+use TomVondracek\RequestAnalytics\Collector\PrefetchAdviceListener;
 use TomVondracek\RequestAnalytics\Command\InstallCommand;
 use TomVondracek\RequestAnalytics\Command\RollupCommand;
 use TomVondracek\RequestAnalytics\Config\ConfigLoader;
@@ -105,7 +106,7 @@ final class ConfigServicesTest extends TestCase
     /**
      * Services the kernel uses, which therefore have to compile.
      */
-    private const ENTRY_POINTS = [BoltPageCatalog::class, TrendQuery::class, BreakdownQuery::class, RollupState::class, SpoolIngestor::class, SpoolHitWriter::class, InstallCommand::class, CollectListener::class, AliasListener::class, VisitRollupListener::class, RollupUrlListener::class, ApiController::class, AnalyticsController::class, RollupCommand::class, AnalyticsMenu::class, AnalyticsVoter::class, ConfigLoader::class];
+    private const ENTRY_POINTS = [BoltPageCatalog::class, TrendQuery::class, BreakdownQuery::class, RollupState::class, SpoolIngestor::class, SpoolHitWriter::class, InstallCommand::class, CollectListener::class, AliasListener::class, PrefetchAdviceListener::class, VisitRollupListener::class, RollupUrlListener::class, ApiController::class, AnalyticsController::class, RollupCommand::class, AnalyticsMenu::class, AnalyticsVoter::class, ConfigLoader::class];
 
     private string $dir;
 
@@ -404,6 +405,11 @@ final class ConfigServicesTest extends TestCase
             [ConfigLoader::class, FailureReporter::class],
             self::arguments($container, AliasListener::class),
             'the alias listener runs before every response: it classifies nothing'
+        );
+        self::assertSame(
+            [ConfigLoader::class],
+            self::arguments($container, PrefetchAdviceListener::class),
+            'runs before every response: needs only the config'
         );
         self::assertSame(
             [ConfigLoader::class, Throttle::class, FailureReporter::class, 'closure of ' . RollupService::class, 'closure of ' . AnalyticsDatabase::class, 'closure of ' . InsightsReport::class, 'prod', 'bool'],
