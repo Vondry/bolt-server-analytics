@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-25
+
 ### Security
 
 - `framework.trusted_hosts` works again: the extension asked for the `Host` before Symfony checked it, and requests
@@ -242,7 +244,8 @@ If your config file lists `exclude_paths`, add `'/\.well-known/'` and the extens
 - Translations into every language of Bolt's backend, plus Portuguese and
   Romanian.
 
-[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/Vondry/bolt-server-analytics/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Vondry/bolt-server-analytics/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.6...v1.3.0
 [1.2.6]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.5...v1.2.6
