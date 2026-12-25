@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Query;
 
-use Doctrine\DBAL\Connection;
 use InvalidArgumentException;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use TomVondracek\RequestAnalytics\Config\RequestAnalyticsConfig;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 use TomVondracek\RequestAnalytics\Storage\TableNames;
@@ -19,8 +17,7 @@ use TomVondracek\RequestAnalytics\Storage\TableNames;
 final readonly class PagesQuery
 {
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
     ) {
     }
@@ -43,7 +40,7 @@ final readonly class PagesQuery
             'from' => $from,
             'to' => $to,
         ];
-        $rows = $this->connection->iterateAssociative(
+        $rows = $this->database->connection()->iterateAssociative(
             sprintf('SELECT path, SUM(hits) AS views FROM %s WHERE day >= :from AND day <= :to%s GROUP BY path ORDER BY SUM(hits) DESC, path LIMIT %d', $this->tables->pages(), $entries, TopRows::PAGES),
             $range
         );
@@ -58,7 +55,7 @@ final readonly class PagesQuery
         }
 
         if (count($views) >= TopRows::PAGES) {
-            $total = $this->connection->fetchOne(sprintf('SELECT SUM(hits) FROM %s WHERE day >= :from AND day <= :to%s', $this->tables->pages(), $entries), $range);
+            $total = $this->database->connection()->fetchOne(sprintf('SELECT SUM(hits) FROM %s WHERE day >= :from AND day <= :to%s', $this->tables->pages(), $entries), $range);
             $rest = (is_numeric($total) ? (int) $total : 0) - array_sum($views);
             if ($rest > 0) {
                 $views[TopRows::OTHER] = ($views[TopRows::OTHER] ?? 0) + $rest;
@@ -80,7 +77,7 @@ final readonly class PagesQuery
             throw new InvalidArgumentException(sprintf('"metric" must be one of %s, "%s" given.', implode(' | ', RequestAnalyticsConfig::METRICS), $metric));
         }
 
-        $rows = $this->connection->fetchAllAssociative(
+        $rows = $this->database->connection()->fetchAllAssociative(
             sprintf(
                 'SELECT lang, SUM(hits) AS views FROM %s WHERE day >= :from AND day <= :to%s GROUP BY lang',
                 $this->tables->locales(),

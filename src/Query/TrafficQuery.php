@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Query;
 
-use Doctrine\DBAL\Connection;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 use TomVondracek\RequestAnalytics\Storage\TableNames;
 
@@ -16,8 +14,7 @@ use TomVondracek\RequestAnalytics\Storage\TableNames;
 final readonly class TrafficQuery
 {
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
     ) {
     }
@@ -61,7 +58,7 @@ final readonly class TrafficQuery
      */
     private function rows(string $sql, string $table, DayRange $range): array
     {
-        return $this->connection->fetchAllAssociative(sprintf($sql, $table), [
+        return $this->database->connection()->fetchAllAssociative(sprintf($sql, $table), [
             'from' => $range->from,
             'to' => $range->to,
         ]);

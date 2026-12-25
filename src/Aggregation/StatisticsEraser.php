@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Aggregation;
 
-use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Platforms\SQLitePlatform;
 use InvalidArgumentException;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Lock\Exception\LockConflictedException;
 use Throwable;
 use TomVondracek\RequestAnalytics\SiteTime;
@@ -46,8 +44,7 @@ final readonly class StatisticsEraser
     private const LOCK_RETRY_US = 100_000;
 
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
         private Aggregates $aggregates,
         private SpoolIngestor $spoolIngestor,
@@ -92,8 +89,8 @@ final readonly class StatisticsEraser
             'from' => $from,
         ];
 
-        $daily = $this->connection->fetchAssociative(sprintf('SELECT SUM(pageviews) AS pageviews, SUM(entries) AS visits, MIN(day) AS first_day FROM %s%s', $this->tables->daily(), $where), $parameters);
-        $raw = $this->connection->fetchAssociative(sprintf(
+        $daily = $this->database->connection()->fetchAssociative(sprintf('SELECT SUM(pageviews) AS pageviews, SUM(entries) AS visits, MIN(day) AS first_day FROM %s%s', $this->tables->daily(), $where), $parameters);
+        $raw = $this->database->connection()->fetchAssociative(sprintf(
             "SELECT SUM(CASE WHEN kind = 'pageview' THEN 1 ELSE 0 END) AS pageviews, SUM(CASE WHEN kind = 'pageview' AND is_entry THEN 1 ELSE 0 END) AS visits, MIN(day) AS first_day FROM %s%s",
             $this->tables->hit(),
             $where,
@@ -150,24 +147,24 @@ final readonly class StatisticsEraser
      */
     private function deleteRows(?string $from, string $today): int
     {
-        $sqlite = $this->connection->getDatabasePlatform() instanceof SQLitePlatform;
+        $sqlite = $this->database->connection()->getDatabasePlatform() instanceof SQLitePlatform;
         // Overwrite the freed pages with zeros instead of leaving the rows in the file.
-        AnalyticsDatabase::secureDelete($this->connection);
+        AnalyticsDatabase::secureDelete($this->database->connection());
 
         $tables = [
             $this->tables->hit(),
             ...array_map(static fn (Aggregate $aggregate): string => $aggregate->table, $this->aggregates->all()),
         ];
 
-        $this->connection->beginTransaction();
+        $this->database->connection()->beginTransaction();
 
         try {
             $rows = 0;
             foreach ($tables as $table) {
                 // DELETE, not TRUNCATE: MySQL commits a TRUNCATE at once.
                 $rows += $from === null
-                    ? (int) $this->connection->executeStatement(sprintf('DELETE FROM %s', $table))
-                    : (int) $this->connection->executeStatement(sprintf('DELETE FROM %s WHERE day >= :from', $table), [
+                    ? (int) $this->database->connection()->executeStatement(sprintf('DELETE FROM %s', $table))
+                    : (int) $this->database->connection()->executeStatement(sprintf('DELETE FROM %s WHERE day >= :from', $table), [
                         'from' => $from,
                     ]);
             }
@@ -175,10 +172,10 @@ final readonly class StatisticsEraser
             $this->state->ensure();
             $this->state->erase($from, $today);
 
-            $this->connection->commit();
+            $this->database->connection()->commit();
         } catch (Throwable $exception) {
-            if ($this->connection->isTransactionActive()) {
-                $this->connection->rollBack();
+            if ($this->database->connection()->isTransactionActive()) {
+                $this->database->connection()->rollBack();
             }
 
             throw $exception;
@@ -187,7 +184,7 @@ final readonly class StatisticsEraser
         if ($sqlite) {
             // In WAL mode the zeroed pages reach the file at a checkpoint; start
             // one now, without waiting for readers (they get it done later).
-            $this->connection->fetchAssociative('PRAGMA wal_checkpoint(PASSIVE)');
+            $this->database->connection()->fetchAssociative('PRAGMA wal_checkpoint(PASSIVE)');
         }
 
         return $rows;

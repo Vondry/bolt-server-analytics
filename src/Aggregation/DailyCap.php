@@ -6,9 +6,7 @@ namespace TomVondracek\RequestAnalytics\Aggregation;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\ParameterType;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use TomVondracek\RequestAnalytics\Query\TopRows;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 use TomVondracek\RequestAnalytics\Storage\TableNames;
@@ -49,8 +47,7 @@ final readonly class DailyCap
     private const WINDOW_DAYS = 28;
 
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
         private int $maxRows = self::MAX_ROWS,
     ) {
@@ -68,7 +65,7 @@ final readonly class DailyCap
 
         foreach ($this->tables() as $table => [$columns, $other]) {
             // The table names and the limit are the extension's own.
-            $days = $this->connection->fetchFirstColumn(sprintf('SELECT day FROM %s WHERE day >= :from AND day < :today GROUP BY day HAVING COUNT(*) > %d', $table, $this->maxRows), [
+            $days = $this->database->connection()->fetchFirstColumn(sprintf('SELECT day FROM %s WHERE day >= :from AND day < :today GROUP BY day HAVING COUNT(*) > %d', $table, $this->maxRows), [
                 'from' => $from,
                 'today' => $today,
             ]);
@@ -99,7 +96,7 @@ final readonly class DailyCap
         $keep = array_values(array_diff($columns, array_keys($other)));
 
         $rest = [];
-        foreach ($this->connection->fetchAllAssociative(sprintf('SELECT %s, SUM(hits) AS hits FROM %s WHERE day = :day%s', self::list([...$keep, "'' AS none"]), $table, $keep === [] ? '' : ' GROUP BY ' . self::list($keep)), [
+        foreach ($this->database->connection()->fetchAllAssociative(sprintf('SELECT %s, SUM(hits) AS hits FROM %s WHERE day = :day%s', self::list([...$keep, "'' AS none"]), $table, $keep === [] ? '' : ' GROUP BY ' . self::list($keep)), [
             'day' => $day,
         ]) as $row) {
             unset($row['none']);
@@ -113,7 +110,7 @@ final readonly class DailyCap
             }
         }
 
-        $this->connection->executeStatement(sprintf('DELETE FROM %s WHERE day = :day', $table), [
+        $this->database->connection()->executeStatement(sprintf('DELETE FROM %s WHERE day = :day', $table), [
             'day' => $day,
         ]);
         $rows = $kept;
@@ -131,7 +128,7 @@ final readonly class DailyCap
             foreach ($columns as $column) {
                 $values[$column] = $column === 'is_entry' ? self::int($row[$column] ?? null) === 1 : $row[$column] ?? '';
             }
-            $this->connection->insert($table, $values, [
+            $this->database->connection()->insert($table, $values, [
                 'is_entry' => ParameterType::BOOLEAN,
             ]);
         }
@@ -169,9 +166,9 @@ final readonly class DailyCap
 
         // Room for the "other" rows, of which there are as many as channels at most.
         $limit = max(1, $this->maxRows - ($other === [] ? 0 : $this->others($table, array_diff($columns, array_keys($other)), $day)));
-        $tooMany = $this->connection->fetchOne(sprintf('SELECT w.total %s ORDER BY w.total DESC LIMIT 1 OFFSET %d', $ranked, $limit), $parameters);
+        $tooMany = $this->database->connection()->fetchOne(sprintf('SELECT w.total %s ORDER BY w.total DESC LIMIT 1 OFFSET %d', $ranked, $limit), $parameters);
 
-        return $this->connection->fetchAllAssociative(
+        return $this->database->connection()->fetchAllAssociative(
             sprintf('SELECT %s, d.hits %s AND w.total > :total', self::list(array_map(static fn (string $column): string => 'd.' . $column, $columns)), $ranked),
             $parameters + [
                 'total' => self::int($tooMany),
@@ -189,14 +186,14 @@ final readonly class DailyCap
      */
     private function others(string $table, array $keep, string $day): int
     {
-        return $keep === [] ? 1 : self::int($this->connection->fetchOne(sprintf('SELECT COUNT(*) FROM (SELECT DISTINCT %s FROM %s WHERE day = :day) o', self::list($keep), $table), [
+        return $keep === [] ? 1 : self::int($this->database->connection()->fetchOne(sprintf('SELECT COUNT(*) FROM (SELECT DISTINCT %s FROM %s WHERE day = :day) o', self::list($keep), $table), [
             'day' => $day,
         ]));
     }
 
     private function count(string $table, string $day): int
     {
-        return self::int($this->connection->fetchOne(sprintf('SELECT COUNT(*) FROM %s WHERE day = :day', $table), [
+        return self::int($this->database->connection()->fetchOne(sprintf('SELECT COUNT(*) FROM %s WHERE day = :day', $table), [
             'day' => $day,
         ]));
     }

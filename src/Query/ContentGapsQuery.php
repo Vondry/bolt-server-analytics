@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace TomVondracek\RequestAnalytics\Query;
 
 use Doctrine\DBAL\ArrayParameterType;
-use Doctrine\DBAL\Connection;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 use TomVondracek\RequestAnalytics\Storage\TableNames;
 
@@ -18,8 +16,7 @@ use TomVondracek\RequestAnalytics\Storage\TableNames;
 final readonly class ContentGapsQuery
 {
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
     ) {
     }
@@ -180,7 +177,7 @@ final readonly class ContentGapsQuery
      */
     private function rows(string $sql, string $table, DayRange $range, array $parameters): array
     {
-        return $this->connection->fetchAllAssociative(sprintf($sql, $table), [
+        return $this->database->connection()->fetchAllAssociative(sprintf($sql, $table), [
             'from' => $range->from,
             'to' => $range->to,
         ] + $parameters, isset($parameters['values']) ? [

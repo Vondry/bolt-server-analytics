@@ -33,7 +33,6 @@ use RecursiveIteratorIterator;
 use SensitiveParameter;
 use SplFileInfo;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
-use Symfony\Component\DependencyInjection\Attribute\Autoconfigure;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
 use Symfony\Component\Lock\LockFactory;
@@ -57,18 +56,13 @@ use TomVondracek\RequestAnalytics\Config\RequestAnalyticsConfig;
  * migrations are not involved. This happens on first use (see withSchema()) or with
  * `bin/console request-analytics:install`.
  *
- * Public: the services that use its connection get it through an expression
- * (CONNECTION), and the container removes private services that only
- * expressions refer to.
+ * The services that read and write the tables get this class, not its
+ * connection: building a service never fails. A broken config, a missing PHP
+ * extension or a directory that cannot be created shows when a query runs,
+ * where it is caught. Bolt builds the menu item on every backend page.
  */
-#[Autoconfigure(public: true)]
 final class AnalyticsDatabase
 {
-    /**
-     * For `#[Autowire(expression: …)]`: the connection of the extension's tables.
-     */
-    public const CONNECTION = "service('TomVondracek\\\\RequestAnalytics\\\\Storage\\\\AnalyticsDatabase').connection()";
-
     private const LOCK = 'request-analytics-install';
     private const SQLITE_BUSY_TIMEOUT_MS = 10_000;
 

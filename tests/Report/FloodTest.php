@@ -150,17 +150,17 @@ final class FloodTest extends TestCase
 
     private static function context(Pipeline $pipeline): InsightContext
     {
-        $connection = $pipeline->database->connection;
+        $database = $pipeline->analyticsDatabase();
         $tables = $pipeline->database->tables;
 
         return new InsightContext(new DatabaseInsightData(
             $pipeline->state(),
-            new SummaryQuery($connection, $tables),
-            new SourcesQuery($connection, $tables),
-            new PagesQuery($connection, $tables),
-            new BreakdownQuery($connection, $tables),
-            new FlowQuery($connection, $tables),
-            new ContentGapsQuery($connection, $tables),
+            new SummaryQuery($database, $tables),
+            new SourcesQuery($database, $tables),
+            new PagesQuery($database, $tables),
+            new BreakdownQuery($database, $tables),
+            new FlowQuery($database, $tables),
+            new ContentGapsQuery($database, $tables),
         ), new FakePageCatalog('en', ['en', 'nl']), self::TO, 5, ['example.com']);
     }
 }
