@@ -44,6 +44,7 @@ final class BrokenSetupTest extends TestCase
         yield 'value of the wrong type' => ["enabled: 'yes'", '`enabled` must be true or false', 400];
         yield 'no YAML' => ["enabled: [true\nstorage: {", 'Malformed inline YAML', 400];
         yield 'database in the public folder' => ["storage:\n  database: '%kernel.project_dir%/public/ra.db'", 'must not be in the public folder', 400];
+        yield 'variable that is not set' => ["storage:\n  database: '%env(RA_TEST_NOT_SET)%'", '"RA_TEST_NOT_SET", which is not set', 400];
         yield "Bolt's own database" => ["storage:\n  database: '%kernel.project_dir%/bolt.db'", "is Bolt's own database", 400];
         yield 'directory that cannot be created' => ["storage:\n  database: /dev/null/statistics/ra.db", null, 500];
     }

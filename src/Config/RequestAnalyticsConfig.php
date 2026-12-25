@@ -311,7 +311,7 @@ final readonly class RequestAnalyticsConfig
 
         // A relative path would depend on the working directory: `public/` for
         // the web server, the project for the console, so two databases.
-        $storageDatabase = self::env($arguments['storageDatabase']) ?? $arguments['storageDatabase'];
+        $storageDatabase = self::location('storage.database', $arguments['storageDatabase']);
         $sqlitePath = StorageTarget::sqlitePath($storageDatabase);
         if ($sqlitePath !== null && ! self::isAbsolute($sqlitePath)) {
             $storageDatabase = self::absolute($sqlitePath, $projectDir);
@@ -322,7 +322,7 @@ final readonly class RequestAnalyticsConfig
         if ($arguments['rollupUrl'] !== null && $arguments['rollupToken'] === null) {
             $arguments['warnings'][] = sprintf('The Request Analytics `aggregation.rollup_url` is set, but `aggregation.rollup_token` is empty (its environment variable is not set): the URL answers no call. Check config/extensions/%s.yaml and .env.local.', ConfigLoader::CONFIG_BASENAME);
         }
-        $arguments['spoolDir'] = self::absolute(mb_rtrim(self::env($arguments['spoolDir']) ?? $arguments['spoolDir'], '/\\'), $projectDir);
+        $arguments['spoolDir'] = self::absolute(mb_rtrim(self::location('collector.spool_dir', $arguments['spoolDir']), '/\\'), $projectDir);
 
         // Anything in the web root can be downloaded by anybody.
         $publicDir = $arguments['publicDir'] ?? null;
@@ -645,6 +645,37 @@ final readonly class RequestAnalyticsConfig
     }
 
     /**
+     * Where the statistics or the spool are, with `%env()%` resolved. Every
+     * variable has to be there: what is left without one is another place
+     * (`%env(DATA)%/stats.db` is `/stats.db`), and the statistics would go
+     * there without a word. Mostly it is cron that lacks a variable the web
+     * server has.
+     *
+     * @throws InvalidArgumentException that names the variable, never a value
+     */
+    private static function location(string $key, string $value): string
+    {
+        preg_match_all('/%env\(([^)]*)\)%/', $value, $matches);
+        foreach ($matches[1] as $name) {
+            if (self::variable($name) === null) {
+                throw new InvalidArgumentException(sprintf('The Request Analytics `%s` needs the environment variable "%s", which is not set. If the site has it, cron may not: check .env.local, and config/extensions/%s.yaml.', $key, $name, ConfigLoader::CONFIG_BASENAME));
+            }
+        }
+
+        return self::env($value) ?? throw new InvalidArgumentException(sprintf('The Request Analytics `%s` is empty: the environment variable it names has no value. Check .env.local, and config/extensions/%s.yaml.', $key, ConfigLoader::CONFIG_BASENAME));
+    }
+
+    /**
+     * An environment variable; null when it is not set, or the name is none.
+     */
+    private static function variable(string $name): ?string
+    {
+        $value = preg_match('/^[A-Za-z0-9_]+$/D', $name) === 1 ? $_ENV[$name] ?? $_SERVER[$name] ?? getenv($name) : null;
+
+        return is_string($value) ? $value : null;
+    }
+
+    /**
      * Replaces `%env(NAME)%`, the way Bolt's own config does. An unset variable
      * is an empty string; a value that ends up empty is null.
      */
@@ -656,11 +687,7 @@ final readonly class RequestAnalyticsConfig
             return $value === '' ? null : $value;
         }
 
-        $resolved = preg_replace_callback('/%env\(([A-Za-z0-9_]+)\)%/', static function (array $matches): string {
-            $env = $_ENV[$matches[1]] ?? $_SERVER[$matches[1]] ?? getenv($matches[1]);
-
-            return is_string($env) ? $env : '';
-        }, $value);
+        $resolved = preg_replace_callback('/%env\(([A-Za-z0-9_]+)\)%/', static fn (array $matches): string => self::variable($matches[1]) ?? '', $value);
 
         return $resolved === null || mb_trim($resolved) === '' ? null : mb_trim($resolved);
     }
