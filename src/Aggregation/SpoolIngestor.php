@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Aggregation;
 
-use Doctrine\DBAL\Connection;
 use RuntimeException;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Throwable;
 use TomVondracek\RequestAnalytics\Collector\Hit;
 use TomVondracek\RequestAnalytics\Config\ConfigLoader;
@@ -54,8 +52,7 @@ final readonly class SpoolIngestor
 
     public function __construct(
         private ConfigLoader $configLoader,
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
         private RollupState $state,
     ) {
@@ -312,11 +309,11 @@ final readonly class SpoolIngestor
      */
     private function insert(array $hits, string $file, int $offset): void
     {
-        $this->connection->beginTransaction();
+        $this->database->connection()->beginTransaction();
 
         try {
             foreach (array_chunk($hits, self::ROWS_PER_STATEMENT) as $chunk) {
-                $this->connection->executeStatement(sprintf(
+                $this->database->connection()->executeStatement(sprintf(
                     'INSERT INTO %s (%s) VALUES %s',
                     $this->tables->hit(),
                     implode(', ', array_keys(Hit::COLUMNS)),
@@ -325,10 +322,10 @@ final readonly class SpoolIngestor
             }
 
             $this->state->saveSpoolOffset($file, $offset);
-            $this->connection->commit();
+            $this->database->connection()->commit();
         } catch (Throwable $exception) {
-            if ($this->connection->isTransactionActive()) {
-                $this->connection->rollBack();
+            if ($this->database->connection()->isTransactionActive()) {
+                $this->database->connection()->rollBack();
             }
 
             throw $exception;
@@ -341,14 +338,14 @@ final readonly class SpoolIngestor
      */
     private function values(Hit $hit): string
     {
-        $platform = $this->connection->getDatabasePlatform();
+        $platform = $this->database->connection()->getDatabasePlatform();
         $literals = [];
         foreach ($hit->toRow() as $value) {
             $literals[] = match (true) {
                 $value === null => 'NULL',
                 is_bool($value) => var_export($platform->convertBooleans($value), true),
                 is_int($value) => (string) $value,
-                default => $this->connection->quote($value),
+                default => $this->database->connection()->quote($value),
             };
         }
 

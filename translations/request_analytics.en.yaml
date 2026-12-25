@@ -290,3 +290,4 @@
 'All statistics were deleted.': 'All statistics were deleted.'
 'The statistics of the chosen period were deleted.': 'The statistics of the chosen period were deleted.'
 'The statistics are being aggregated right now. Try again in a minute.': 'The statistics are being aggregated right now. Try again in a minute.'
+'A debug dump records every request until %date%. Switch `debug.dump` off once you have what you need.': 'A debug dump records every request until %date%. Switch `debug.dump` off once you have what you need.'

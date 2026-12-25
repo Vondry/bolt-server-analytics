@@ -86,6 +86,43 @@ final class FailureReporterTest extends TestCase
     }
 
     /**
+     * What a visitor made up is quoted in the message: a new `Host` with every request must neither
+     * fill the log nor leave a marker each.
+     */
+    public function testQuotedTextMakesNoOtherFailure(): void
+    {
+        $logger = new MemoryLogger();
+
+        foreach (['evil.example', 'other.example', 'with"a"quote', "line\nbreak"] as $host) {
+            (new FailureReporter($logger, new Throttle($this->project->dir, apcu: false)))
+                ->report('alias redirect', new RuntimeException(sprintf('Untrusted Host "%s".', $host)));
+        }
+
+        self::assertCount(1, $logger->records);
+        self::assertStringContainsString('evil.example', $logger->records[0]['message'], 'the log still names it');
+        self::assertCount(1, (array) glob($this->project->dir . '/var/request-analytics/throttle/*'));
+    }
+
+    /**
+     * Looking for old markers reads the whole directory: not with every new key.
+     */
+    public function testOldMarkersAreLookedForOnceAnHour(): void
+    {
+        $throttle = new Throttle($this->project->dir, apcu: false);
+        $directory = $this->project->dir . '/var/request-analytics/throttle';
+        self::assertTrue($throttle->allow('first', 300));
+        touch($directory . '/old', time() - 90_000);
+
+        self::assertTrue($throttle->allow('second', 300));
+        self::assertFileExists($directory . '/old', 'looked a moment ago');
+
+        touch($directory . '/.pruned', time() - 3601);
+        self::assertTrue($throttle->allow('third', 300));
+        clearstatcache();
+        self::assertFileDoesNotExist($directory . '/old');
+    }
+
+    /**
      * Markers of keys that have not come back for a day are removed when a
      * new key is first seen, so they do not pile up.
      */
@@ -98,6 +135,7 @@ final class FailureReporterTest extends TestCase
         foreach ($markers as $marker) {
             touch($marker, time() - 86_401);
         }
+        touch($this->project->dir . '/var/request-analytics/throttle/.pruned', time() - 3601);
 
         self::assertTrue($throttle->allow('new', 300));
 

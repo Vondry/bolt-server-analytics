@@ -23,6 +23,7 @@ use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use TomVondracek\RequestAnalytics\Controller\AnalyticsController;
 use TomVondracek\RequestAnalytics\Controller\ApiController;
+use TomVondracek\RequestAnalytics\Diagnostics\DebugDump;
 use TomVondracek\RequestAnalytics\Extension;
 use TomVondracek\RequestAnalytics\Insight\Insight;
 use TomVondracek\RequestAnalytics\Insight\InsightContext;
@@ -479,6 +480,22 @@ final class AnalyticsControllerTest extends TestCase
     }
 
     /**
+     * The dump holds single requests: whoever sees the statistics sees that it runs.
+     */
+    public function testARunningDebugDumpIsShown(): void
+    {
+        self::assertStringNotContainsString('debug dump', (string) $this->controller()->page()->getContent());
+
+        $this->project->configure(['debug' => ['dump' => true, 'until' => '2026-11-20 18:00']]);
+        self::assertStringContainsString('A debug dump records every request until 2026-11-20 18:00.', (string) $this->controller()->page()->getContent());
+
+        $this->project->configure(['debug' => ['dump' => true, 'until' => '2027-12-31 23:59']]);
+        $html = (string) $this->controller()->page()->getContent();
+        self::assertStringNotContainsString('A debug dump records', $html);
+        self::assertStringContainsString('`debug.until` must be at most 31 days ahead', $html);
+    }
+
+    /**
      * @return list<string> the insights listed in a piece of the page
      */
     private static function ids(string $html): array
@@ -572,6 +589,7 @@ final class AnalyticsControllerTest extends TestCase
             new InsightFormatter(Translations::translator($locale)),
             $authorizationChecker,
             $this->project->siteTime(),
+            new DebugDump($this->project->configLoader(), $this->project->siteTime(), $this->project->dir),
         );
     }
 }

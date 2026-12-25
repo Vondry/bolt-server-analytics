@@ -41,7 +41,7 @@ final readonly class PrefetchAdviceListener
     /**
      * Before routing (32) and the firewall (8), after the alias redirect.
      */
-    public const PRIORITY = 254;
+    public const PRIORITY = 253;
 
     public const PATH = '/.well-known/traffic-advice';
     private const ADVICE = '[{"user_agent":"prefetch-proxy","disallow":true}]';

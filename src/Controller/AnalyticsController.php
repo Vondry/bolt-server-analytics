@@ -17,6 +17,7 @@ use Throwable;
 use TomVondracek\RequestAnalytics\Aggregation\StatisticsEraser;
 use TomVondracek\RequestAnalytics\Config\ConfigLoader;
 use TomVondracek\RequestAnalytics\Config\RequestAnalyticsConfig;
+use TomVondracek\RequestAnalytics\Diagnostics\DebugDump;
 use TomVondracek\RequestAnalytics\Insight\InsightFormatter;
 use TomVondracek\RequestAnalytics\Insight\InsightsReport;
 use TomVondracek\RequestAnalytics\Insight\InsightsResult;
@@ -57,6 +58,7 @@ final class AnalyticsController extends ExtensionController implements BackendZo
         private readonly InsightFormatter $insightFormatter,
         private readonly AuthorizationCheckerInterface $authorizationChecker,
         private readonly SiteTime $siteTime,
+        private readonly DebugDump $debugDump,
     ) {
         parent::__construct($config);
     }
@@ -80,7 +82,8 @@ final class AnalyticsController extends ExtensionController implements BackendZo
         $response = new Response($this->twig->render(self::TEMPLATE, [
             'trend' => $config instanceof RequestAnalyticsConfig ? $this->settings($config) : null,
             'error' => $error,
-            'warnings' => $config instanceof RequestAnalyticsConfig ? $config->warnings : [],
+            'warnings' => $config instanceof RequestAnalyticsConfig ? [...$config->warnings, ...$this->debugDump->warnings()] : [],
+            'dumpUntil' => $config instanceof RequestAnalyticsConfig ? $this->debugDump->runsUntil()?->format('Y-m-d H:i') : null,
             'threshold' => $config instanceof RequestAnalyticsConfig ? $config->reportThresholdK : null,
             // The languages a page can be viewed in, for their flags.
             'locales' => $this->pageCatalog->locales(),

@@ -78,7 +78,8 @@ storage:
   #   database: '%env(REQUEST_ANALYTICS_DATABASE_URL)%'
   #   with e.g. REQUEST_ANALYTICS_DATABASE_URL="mysql://stats:secret@127.0.0.1:3306/bolt_stats?serverVersion=8.0"
   #   or "postgresql://stats:secret@127.0.0.1:5432/bolt_stats?serverVersion=16"
-  #   in .env.local.
+  #   in .env.local. Cron needs the variable too: without it nothing is stored,
+  #   and the dashboard card (or the console) names it.
   # The tables are created on first use, or with `bin/console request-analytics:install`.
   database: '%kernel.project_dir%/var/data/request-analytics.db'
 
@@ -136,10 +137,11 @@ privacy:
 # with the headers the extension reads, its URL and what was decided. No
 # cookies, IP addresses or secrets of the URL; of a visitor who sent GPC or DNT
 # only the decision. Also while the site is developed (APP_ENV=dev), where
-# nothing is collected. The file is deleted 7 days after the dump has ended.
+# nothing is collected. The Analytics page and the dashboard card say that it
+# runs. The file is deleted 7 days after its last line.
 debug:
   dump: false
   # Required with `dump: true`: when the dump stops, in the site's timezone, in
-  # quotes, e.g. '2026-11-23 18:00'.
+  # quotes, e.g. '2026-11-23 18:00'. At most 31 days ahead, else it does not start.
   until: ~
   max_mb: 20                     # the file stops growing at this size

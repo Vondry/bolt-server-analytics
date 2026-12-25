@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Aggregation;
 
+use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
-use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use RuntimeException;
@@ -53,8 +53,7 @@ final readonly class RollupService
 
     public function __construct(
         private ConfigLoader $configLoader,
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
         private Aggregates $aggregates,
         private UpsertSqlBuilder $sqlBuilder,
@@ -87,11 +86,11 @@ final readonly class RollupService
 
         try {
             // The raw rows it deletes hold the most detail: not left in the file.
-            AnalyticsDatabase::secureDelete($this->connection);
+            AnalyticsDatabase::secureDelete($this->database->connection());
             $this->state->ensure();
             $this->spoolIngestor->ingest($deadline);
             $processed = $this->aggregate($config, $deadline);
-            $this->purge($config);
+            $this->purge($config, $deadline);
         } finally {
             $lock->release();
         }
@@ -114,7 +113,7 @@ final readonly class RollupService
      */
     public function pending(): int
     {
-        $rows = $this->connection->fetchOne(sprintf('SELECT COUNT(*) FROM %s', $this->tables->hit()));
+        $rows = $this->database->connection()->fetchOne(sprintf('SELECT COUNT(*) FROM %s', $this->tables->hit()));
 
         return (is_numeric($rows) ? (int) $rows : 0) + $this->spoolIngestor->pending();
     }
@@ -141,7 +140,7 @@ final readonly class RollupService
         $hitTable = $this->tables->hit();
 
         // Rows that arrive from now on wait for the next run, so the loop ends.
-        $max = $this->connection->fetchOne(sprintf('SELECT MAX(id) FROM %s', $hitTable));
+        $max = $this->database->connection()->fetchOne(sprintf('SELECT MAX(id) FROM %s', $hitTable));
 
         if (! is_numeric($max)) {
             $this->touchState();
@@ -149,7 +148,7 @@ final readonly class RollupService
             return 0;
         }
 
-        $platform = $this->connection->getDatabasePlatform();
+        $platform = $this->database->connection()->getDatabasePlatform();
         $statements = array_map(
             fn (Aggregate $aggregate): string => $this->sqlBuilder->build($platform, $aggregate, $hitTable),
             $this->aggregates->all()
@@ -191,21 +190,21 @@ final readonly class RollupService
      */
     private function aggregateChunk(string $hitTable, int $snapshotMax, int $chunkSize, array $statements): ?int
     {
-        if ($this->connection->getDatabasePlatform() instanceof AbstractMySQLPlatform) {
+        if ($this->database->connection()->getDatabasePlatform() instanceof AbstractMySQLPlatform) {
             // Applies to the next transaction only.
-            $this->connection->executeStatement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            $this->database->connection()->executeStatement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         }
 
-        $this->connection->beginTransaction();
+        $this->database->connection()->beginTransaction();
 
         try {
             // Locks the state row until the commit: a rollup on another server
             // (which does not share the file lock) waits here.
             $this->touchState();
 
-            $min = $this->connection->fetchOne(sprintf('SELECT MIN(id) FROM %s', $hitTable));
+            $min = $this->database->connection()->fetchOne(sprintf('SELECT MIN(id) FROM %s', $hitTable));
             if (! is_numeric($min) || (int) $min > $snapshotMax) {
-                $this->connection->commit();
+                $this->database->connection()->commit();
 
                 return 0;
             }
@@ -217,30 +216,30 @@ final readonly class RollupService
                 UpsertSqlBuilder::UPPER_BOUND => ParameterType::INTEGER,
             ];
 
-            $expected = $this->connection->fetchOne(sprintf('SELECT COUNT(*) FROM %s WHERE id <= :%s', $hitTable, UpsertSqlBuilder::UPPER_BOUND), $bound, $type);
+            $expected = $this->database->connection()->fetchOne(sprintf('SELECT COUNT(*) FROM %s WHERE id <= :%s', $hitTable, UpsertSqlBuilder::UPPER_BOUND), $bound, $type);
 
             foreach ($statements as $statement) {
-                $this->connection->executeStatement($statement, $bound, $type);
+                $this->database->connection()->executeStatement($statement, $bound, $type);
             }
 
-            $deleted = (int) $this->connection->executeStatement(sprintf('DELETE FROM %s WHERE id <= :%s', $hitTable, UpsertSqlBuilder::UPPER_BOUND), $bound, $type);
+            $deleted = (int) $this->database->connection()->executeStatement(sprintf('DELETE FROM %s WHERE id <= :%s', $hitTable, UpsertSqlBuilder::UPPER_BOUND), $bound, $type);
 
             // Rows only ever appear while the chunk runs (nobody else deletes).
             // The same count before and after means every statement saw the same
             // rows; otherwise a row was committed in between and may have been
             // deleted without being counted everywhere.
             if (! is_numeric($expected) || (int) $expected !== $deleted) {
-                $this->connection->rollBack();
+                $this->database->connection()->rollBack();
 
                 return null;
             }
 
-            $this->connection->commit();
+            $this->database->connection()->commit();
 
             return $deleted;
         } catch (Throwable $exception) {
-            if ($this->connection->isTransactionActive()) {
-                $this->connection->rollBack();
+            if ($this->database->connection()->isTransactionActive()) {
+                $this->database->connection()->rollBack();
             }
 
             throw $exception;
@@ -248,12 +247,18 @@ final readonly class RollupService
     }
 
     /**
-     * Once a day: deletes detailed aggregates older than
+     * Once a day, within the time budget: adds up the rows a flood of made-up
+     * values added (DailyCap), and deletes detailed aggregates older than
      * `privacy.retention_months` (the daily totals stay: the trend compares
-     * up to three years), and the rows a flood of made-up values added
-     * (DailyCap). Also forgets positions of spool files that were left behind.
+     * up to three years). Also forgets positions of spool files that were left
+     * behind.
+     *
+     * In small steps, each committed on its own. After a step that changed
+     * something past the deadline the next rollup goes on: what is done has
+     * nothing left to do then. So a big cleanup ends, also where PHP stops a
+     * request after some seconds.
      */
-    private function purge(RequestAnalyticsConfig $config): void
+    private function purge(RequestAnalyticsConfig $config, int|float $deadline): void
     {
         $today = $this->siteTime->now()
             ->format('Y-m-d');
@@ -265,25 +270,52 @@ final readonly class RollupService
         // A debug dump that has ended goes some days after its last line.
         $this->debugDump?->cleanUp();
 
-        $this->connection->beginTransaction();
+        foreach ($this->purgeSteps($config, $today) as $step) {
+            if ($this->alone($step) > 0 && hrtime(true) >= $deadline) {
+                return;
+            }
+        }
+
+        $this->state->purged($today);
+    }
+
+    /**
+     * @return iterable<Closure(): int> each gives the rows it removed
+     */
+    private function purgeSteps(RequestAnalyticsConfig $config, string $today): iterable
+    {
+        yield from $this->dailyCap->steps($today);
+
+        $cutoff = $config->firstDetailedDay($today);
+        foreach ($cutoff === null ? [] : $this->aggregates->detailed() as $aggregate) {
+            yield fn (): int => (int) $this->database->connection()->executeStatement(sprintf('DELETE FROM %s WHERE day < :cutoff', $aggregate->table), [
+                'cutoff' => $cutoff,
+            ]);
+        }
+
+        yield from $this->dailyCap->stepsOfOldDays($today);
+    }
+
+    /**
+     * Runs $work in a transaction of its own, while no rollup of another
+     * server changes the aggregates.
+     *
+     * @param Closure(): int $work
+     */
+    private function alone(Closure $work): int
+    {
+        $connection = $this->database->connection();
+        $connection->beginTransaction();
 
         try {
-            $this->dailyCap->apply($today);
+            $this->state->lock();
+            $result = $work();
+            $connection->commit();
 
-            $cutoff = $config->firstDetailedDay($today);
-            if ($cutoff !== null) {
-                foreach ($this->aggregates->detailed() as $aggregate) {
-                    $this->connection->executeStatement(sprintf('DELETE FROM %s WHERE day < :cutoff', $aggregate->table), [
-                        'cutoff' => $cutoff,
-                    ]);
-                }
-            }
-
-            $this->state->purged($today);
-            $this->connection->commit();
+            return $result;
         } catch (Throwable $exception) {
-            if ($this->connection->isTransactionActive()) {
-                $this->connection->rollBack();
+            if ($connection->isTransactionActive()) {
+                $connection->rollBack();
             }
 
             throw $exception;

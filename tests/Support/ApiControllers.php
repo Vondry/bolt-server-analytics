@@ -60,7 +60,7 @@ final class ApiControllers
         return $request;
     }
 
-    private static function tokens(): CsrfTokenManagerInterface
+    public static function tokens(): CsrfTokenManagerInterface
     {
         return new class(self::TOKEN, self::ERASE_TOKEN) implements CsrfTokenManagerInterface {
             public function __construct(

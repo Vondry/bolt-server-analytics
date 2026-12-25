@@ -7,10 +7,8 @@ namespace TomVondracek\RequestAnalytics\Aggregation;
 use DateTimeImmutable;
 use DateTimeZone;
 use Doctrine\DBAL\ArrayParameterType;
-use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\DBAL\ParameterType;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 use TomVondracek\RequestAnalytics\Storage\TableNames;
 
@@ -30,8 +28,7 @@ final readonly class RollupState
     private const ERASED_KEPT_DAYS = 180;
 
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
     ) {
     }
@@ -46,7 +43,7 @@ final readonly class RollupState
         }
 
         try {
-            $this->connection->insert($this->tables->state(), [
+            $this->database->connection()->insert($this->tables->state(), [
                 'id' => self::ID,
             ]);
         } catch (UniqueConstraintViolationException) {
@@ -76,6 +73,18 @@ final readonly class RollupState
     }
 
     /**
+     * Locks the row until the commit, as touch() does, for work that is no
+     * rollup. First in the transaction: whoever changes the aggregates waits
+     * here for the others, on every server, and never the other way round.
+     */
+    public function lock(): void
+    {
+        $this->database->connection()->executeStatement(sprintf('UPDATE %s SET id = id WHERE id = :id', $this->tables->state()), [
+            'id' => self::ID,
+        ]);
+    }
+
+    /**
      * Site timezone, `Y-m-d`; null before the first cleanup.
      */
     public function lastPurgeDay(): ?string
@@ -101,7 +110,7 @@ final readonly class RollupState
     public function spoolOffsets(): array
     {
         $offsets = [];
-        foreach ($this->connection->fetchAllAssociative(sprintf('SELECT file_name, bytes_read FROM %s', $this->tables->spoolProgress())) as $row) {
+        foreach ($this->database->connection()->fetchAllAssociative(sprintf('SELECT file_name, bytes_read FROM %s', $this->tables->spoolProgress())) as $row) {
             $file = $row['file_name'] ?? null;
             $bytes = $row['bytes_read'] ?? null;
             if (is_string($file) && is_numeric($bytes)) {
@@ -117,7 +126,7 @@ final readonly class RollupState
      */
     public function spoolOffset(string $file): int
     {
-        $bytes = $this->connection->fetchOne(sprintf('SELECT bytes_read FROM %s WHERE file_name = :file', $this->tables->spoolProgress()), [
+        $bytes = $this->database->connection()->fetchOne(sprintf('SELECT bytes_read FROM %s WHERE file_name = :file', $this->tables->spoolProgress()), [
             'file' => $file,
         ]);
 
@@ -130,7 +139,7 @@ final readonly class RollupState
     public function saveSpoolOffset(string $file, int $bytes): void
     {
         $this->forgetSpoolFiles([$file]);
-        $this->connection->insert($this->tables->spoolProgress(), [
+        $this->database->connection()->insert($this->tables->spoolProgress(), [
             'file_name' => $file,
             'bytes_read' => $bytes,
         ], [
@@ -150,7 +159,7 @@ final readonly class RollupState
             return;
         }
 
-        $this->connection->executeStatement(sprintf('DELETE FROM %s WHERE file_name IN (:files)', $this->tables->spoolProgress()), [
+        $this->database->connection()->executeStatement(sprintf('DELETE FROM %s WHERE file_name IN (:files)', $this->tables->spoolProgress()), [
             'files' => $files,
         ], [
             'files' => ArrayParameterType::STRING,
@@ -165,7 +174,7 @@ final readonly class RollupState
      */
     public function pruneSpoolProgress(string $beforeHour): void
     {
-        $this->connection->executeStatement(sprintf('DELETE FROM %s WHERE file_name < :before', $this->tables->spoolProgress()), [
+        $this->database->connection()->executeStatement(sprintf('DELETE FROM %s WHERE file_name < :before', $this->tables->spoolProgress()), [
             'before' => $beforeHour,
         ]);
     }
@@ -203,7 +212,7 @@ final readonly class RollupState
     public function erase(?string $from, string $to): void
     {
         if ($from === null) {
-            $this->connection->update($this->tables->state(), [
+            $this->database->connection()->update($this->tables->state(), [
                 'erased_periods' => null,
             ], [
                 'id' => self::ID,
@@ -247,7 +256,7 @@ final readonly class RollupState
     private function get(string $column): ?string
     {
         // The column name is one of this class's own.
-        $value = $this->connection->fetchOne(sprintf('SELECT %s FROM %s WHERE id = :id', $column, $this->tables->state()), [
+        $value = $this->database->connection()->fetchOne(sprintf('SELECT %s FROM %s WHERE id = :id', $column, $this->tables->state()), [
             'id' => self::ID,
         ]);
 
@@ -260,7 +269,7 @@ final readonly class RollupState
      */
     private function set(array $values): void
     {
-        $this->connection->update($this->tables->state(), $values, [
+        $this->database->connection()->update($this->tables->state(), $values, [
             'id' => self::ID,
         ], array_map(static fn (string|int $value): ParameterType => is_int($value) ? ParameterType::INTEGER : ParameterType::STRING, $values));
     }

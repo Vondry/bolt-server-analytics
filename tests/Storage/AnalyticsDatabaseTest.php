@@ -208,7 +208,7 @@ final class AnalyticsDatabaseTest extends TestCase
             $result = $database->withSchema(fn (): RollupResult => $this->rollupService($database, $tables)->rollup(5000));
 
             self::assertSame(1, $result->processed);
-            $trend = (new TrendQuery($database->connection(), $tables, $this->project->siteTime()))->trend('7d', 'pageviews', 'none');
+            $trend = (new TrendQuery($database, $tables, $this->project->siteTime()))->trend('7d', 'pageviews', 'none');
             self::assertSame(1, $trend['total']['value']);
         } finally {
             $bolt->executeStatement('ROLLBACK');
@@ -313,7 +313,7 @@ final class AnalyticsDatabaseTest extends TestCase
             $result = $database->withSchema(fn (): RollupResult => $this->rollupService($database, $tables)->rollup(5000));
 
             self::assertSame(1, $result->processed);
-            $trend = (new TrendQuery($database->connection(), $tables, $this->project->siteTime()))->trend('7d', 'pageviews', 'none');
+            $trend = (new TrendQuery($database, $tables, $this->project->siteTime()))->trend('7d', 'pageviews', 'none');
             self::assertSame(1, $trend['total']['value']);
             self::assertFalse($database->vacuum(), 'only a SQLite file of its own is rewritten');
             self::assertFileDoesNotExist($this->project->dir . '/var/data/request-analytics.db');
@@ -403,20 +403,19 @@ final class AnalyticsDatabaseTest extends TestCase
 
     private function rollupService(AnalyticsDatabase $database, TableNames $tables): RollupService
     {
-        $connection = $database->connection();
-        $state = new RollupState($connection, $tables);
+        $state = new RollupState($database, $tables);
 
         return new RollupService(
             $this->project->configLoader(),
-            $connection,
+            $database,
             $tables,
             new Aggregates($tables),
             new UpsertSqlBuilder(),
-            new SpoolIngestor($this->project->configLoader(), $connection, $tables, $state),
+            new SpoolIngestor($this->project->configLoader(), $database, $tables, $state),
             $state,
             $this->project->siteTime(),
             $this->project->dir,
-            new DailyCap($connection, $tables),
+            new DailyCap($database, $tables),
         );
     }
 

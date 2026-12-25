@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Tests\Aggregation;
 
+use Closure;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -38,8 +39,7 @@ final class DailyCapTest extends TestCase
             $this->pipeline->notFound('2026-11-12', '/random-' . $index, 4);
         }
 
-        $folded = $this->pipeline->dailyCap(3)
-            ->apply('2026-11-13');
+        $folded = $this->fold(3);
 
         self::assertSame(4, $folded, 'five rows became one');
         self::assertSame(['(other)', '/old-program', '/wp-login.php'], $this->paths());
@@ -56,7 +56,7 @@ final class DailyCapTest extends TestCase
             $this->pipeline->notFound('2026-11-12', '/flood-' . $index, 50);
         }
 
-        self::assertSame(10, $this->pipeline->dailyCap(3)->apply('2026-11-13'));
+        self::assertSame(10, $this->fold(3));
         self::assertSame(['(other)'], $this->paths());
         self::assertSame(505, $this->pipeline->contentGapsReport()->brokenLinks('2026-11-12', '2026-11-12', 5)['requests']);
     }
@@ -67,7 +67,7 @@ final class DailyCapTest extends TestCase
         $this->pipeline->notFound('2026-11-12', '/b', 1);
         $this->pipeline->notFound('2026-11-12', '/c', 1);
 
-        self::assertSame(0, $this->pipeline->dailyCap(3)->apply('2026-11-13'));
+        self::assertSame(0, $this->fold(3));
         self::assertSame(['/a', '/b', '/c'], $this->paths());
     }
 
@@ -82,7 +82,7 @@ final class DailyCapTest extends TestCase
             }
         }
 
-        self::assertSame(0, $this->pipeline->dailyCap(3)->apply('2026-11-13'));
+        self::assertSame(0, $this->fold(3));
         self::assertCount(10, $this->paths());
     }
 
@@ -93,9 +93,63 @@ final class DailyCapTest extends TestCase
         }
         $this->pipeline->notFound('2026-11-12', '/a', 1);
 
-        self::assertSame(3, $this->pipeline->dailyCap(2)->apply('2026-11-13'));
+        self::assertSame(3, $this->fold(2));
         self::assertSame(['(other)', 'term 5'], array_column($this->pipeline->database->rows($this->pipeline->database->tables->search(), 'term'), 'term'));
         self::assertSame(['/a'], $this->paths());
+    }
+
+    /**
+     * A year of a permanent flood would be two million missing pages. Once a day is older than any
+     * window of the insights, it keeps the few hundred that come back.
+     */
+    public function testOldDaysKeepFewerMissingPages(): void
+    {
+        // 90 days before 13 November 2026 is 15 August.
+        foreach (['2026-08-15', '2026-08-14', '2026-08-13', '2025-06-01'] as $day) {
+            $this->pipeline->notFound($day, '/old-program', 1, '/kapely');
+            $this->pipeline->search($day, 'term of ' . $day, 1);
+            for ($index = 1; $index <= 9; ++$index) {
+                $this->pipeline->notFound($day, '/random-' . $day . '-' . $index, 1);
+                $this->pipeline->search($day, 'random ' . $index, 1);
+            }
+        }
+
+        $cap = $this->pipeline->dailyCap(oldMaxRows: 5);
+        self::assertSame(8 + 9 + 9, self::runAll($cap->stepsOfOldDays('2026-11-13')));
+
+        $tables = $this->pipeline->database->tables;
+        $rows = [];
+        foreach ($this->pipeline->database->rows($tables->notFound()) as $row) {
+            self::assertIsString($row['day']);
+            self::assertIsString($row['path']);
+            $rows[mb_substr($row['day'], 0, 10)][$row['path']] = $row['hits'];
+        }
+        self::assertEquals(['(other)' => 10], $rows['2025-06-01'], 'one request in 28 days is as rare as any other');
+        self::assertEquals(['(other)' => 9, '/old-program' => 1], $rows['2026-08-14'], 'asked for on two days');
+        self::assertCount(10, $rows['2026-08-15'], 'not old yet');
+        self::assertSame(40, $this->pipeline->database->count($tables->search()), 'only missing pages');
+        self::assertSame(0, self::runAll($cap->stepsOfOldDays('2026-11-13')), 'nothing left');
+    }
+
+    /**
+     * @return int rows that became a part of "other"
+     */
+    private function fold(int $maxRows): int
+    {
+        return self::runAll($this->pipeline->dailyCap($maxRows)->steps('2026-11-13'));
+    }
+
+    /**
+     * @param iterable<Closure(): int> $steps
+     */
+    private static function runAll(iterable $steps): int
+    {
+        $folded = 0;
+        foreach ($steps as $step) {
+            $folded += $step();
+        }
+
+        return $folded;
     }
 
     /**
@@ -127,8 +181,7 @@ final class DailyCapTest extends TestCase
         }
         $this->pipeline->daily($days);
 
-        $this->pipeline->dailyCap(20)
-            ->apply('2026-11-13');
+        $this->fold(20);
 
         $report = $this->pipeline->sourcesReport()
             ->sources('2026-10-15', '2026-11-12', 5);
@@ -156,8 +209,7 @@ final class DailyCapTest extends TestCase
         $before = array_map($sum, [$tables->notFound(), $tables->search(), $tables->transitions(), $tables->pages()]);
 
         for ($run = 0; $run < 2; ++$run) {
-            $this->pipeline->dailyCap(10)
-                ->apply('2026-11-13');
+            $this->fold(10);
 
             self::assertEquals($before, array_map($sum, [$tables->notFound(), $tables->search(), $tables->transitions(), $tables->pages()]));
             self::assertSame(['(other)', '/real'], $this->paths());

@@ -6,9 +6,7 @@ namespace TomVondracek\RequestAnalytics\Query;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use Doctrine\DBAL\Connection;
 use InvalidArgumentException;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use TomVondracek\RequestAnalytics\Config\RequestAnalyticsConfig;
 use TomVondracek\RequestAnalytics\SiteTime;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
@@ -72,8 +70,7 @@ final readonly class TrendQuery
     private const YEAR_IN_DAYS = 364;
 
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
         private SiteTime $siteTime,
     ) {
@@ -292,7 +289,7 @@ final readonly class TrendQuery
     private function values(string $metric, DateTimeImmutable $from, DateTimeImmutable $to): array
     {
         // The metric is one of two known column names, see trend().
-        $rows = $this->connection->fetchAllAssociative(
+        $rows = $this->database->connection()->fetchAllAssociative(
             sprintf('SELECT day, %s AS value FROM %s WHERE day >= :from AND day <= :to', $metric, $this->tables->daily()),
             [
                 'from' => $from->format('Y-m-d'),

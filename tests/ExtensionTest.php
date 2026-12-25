@@ -21,6 +21,7 @@ use Symfony\Component\Routing\RouteCollection;
 use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Stopwatch\Stopwatch;
 use TomVondracek\RequestAnalytics\Config\ConfigLoader;
+use TomVondracek\RequestAnalytics\Diagnostics\DebugDump;
 use TomVondracek\RequestAnalytics\Extension;
 use TomVondracek\RequestAnalytics\Security\AnalyticsVoter;
 use TomVondracek\RequestAnalytics\Tests\Support\Project;
@@ -129,6 +130,24 @@ final class ExtensionTest extends TestCase
     }
 
     /**
+     * Bolt builds the extension class without the container, so DebugDump is a public service.
+     */
+    public function testTheCardKnowsTheDebugDump(): void
+    {
+        $this->project->configure([
+            'debug' => [
+                'dump' => true,
+                'until' => '2026-11-20 18:00',
+            ],
+        ]);
+
+        $this->extension(RequestZone::BACKEND)
+            ->initialize();
+
+        self::assertStringContainsString('until 2026-11-20 18:00', $this->widgets->renderWidgetsForTarget('dashboard_aside_top'));
+    }
+
+    /**
      * Who may not see the statistics gets no card: not even what is wrong
      * with the config, which names files of the server.
      */
@@ -180,6 +199,7 @@ final class ExtensionTest extends TestCase
         $container->set('router', new UrlGenerator(new RouteCollection(), new RequestContext()));
         $container->set(Widgets::class, $this->widgets);
         $container->set(Config::class, $this->project->boltConfig());
+        $container->set(DebugDump::class, new DebugDump($this->project->configLoader(), $this->project->siteTime(), $this->project->dir));
         $checker = self::createStub(AuthorizationCheckerInterface::class);
         $checker->method('isGranted')
             ->willReturnCallback(fn (mixed $attribute): bool => $this->canView && $attribute === AnalyticsVoter::VIEW);

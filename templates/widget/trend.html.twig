@@ -26,6 +26,9 @@
         {% for warning in warnings %}
             <p class="text-warning-emphasis small">{{ warning }}</p>
         {% endfor %}
+        {% if dumpUntil %}
+            <p class="text-warning-emphasis small">{{ 'A debug dump records every request until %date%. Switch `debug.dump` off once you have what you need.'|trans({'%date%': dumpUntil}, domain) }}</p>
+        {% endif %}
         {% if error %}
             <p class="mb-0 text-danger">{{ error }}</p>
         {% elseif not trend %}

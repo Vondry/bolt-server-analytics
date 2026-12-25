@@ -33,9 +33,12 @@ final readonly class FailureReporter
     public function report(string $stage, Throwable $exception): void
     {
         try {
-            // Long numbers (the hour in a spool file name, a size, an id) do
-            // not make another failure: one key per kind of failure.
-            $message = preg_replace('/\d{4,}/', '#', $exception->getMessage()) ?? $exception->getMessage();
+            // Long numbers (the hour in a spool file name, a size, an id) and
+            // what is quoted (a file, a `Host` somebody made up) do not make
+            // another failure: one key per kind of failure, so nobody can
+            // fill the log or the throttle with new ones. Up to the last
+            // quote: what is quoted may hold quotes itself.
+            $message = preg_replace(['/".*"/s', '/\d{4,}/'], '#', $exception->getMessage()) ?? '';
             if (! $this->throttle->allow('failure|' . $stage . '|' . $exception::class . '|' . $message, self::THROTTLE_SECONDS)) {
                 return;
             }

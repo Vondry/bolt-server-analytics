@@ -32,7 +32,6 @@ use Symfony\Component\DependencyInjection\Dumper\PhpDumper;
 use Symfony\Component\DependencyInjection\Extension\Extension as ContainerExtension;
 use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
 use Symfony\Component\DependencyInjection\Reference;
-use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Controller\ArgumentResolver\ServiceValueResolver;
@@ -193,14 +192,14 @@ final class ConfigServicesTest extends TestCase
     }
 
     /**
-     * The services that read and write the tables get the connection of
-     * AnalyticsDatabase, through an expression: it must evaluate in a real container.
+     * The services that read and write the tables get AnalyticsDatabase and ask it for the
+     * connection when a query runs: building them never fails (see BrokenSetupTest).
      */
     public function testQueriesUseTheAnalyticsConnection(): void
     {
         $container = $this->compile(true);
         foreach ([TrendQuery::class, BreakdownQuery::class, RollupState::class, SpoolIngestor::class, RollupService::class] as $service) {
-            self::assertContains('expression ' . AnalyticsDatabase::CONNECTION, self::arguments($container, $service), $service);
+            self::assertContains(AnalyticsDatabase::class, self::arguments($container, $service), $service);
         }
 
         $project = new Project();
@@ -232,9 +231,9 @@ final class ConfigServicesTest extends TestCase
 
                 $query = $built->get(TrendQuery::class);
                 self::assertInstanceOf(TrendQuery::class, $query);
-                $connection = (new ReflectionProperty(TrendQuery::class, 'connection'))->getValue($query);
-                self::assertInstanceOf(Connection::class, $connection);
-                self::assertSame($project->dir . '/var/data/analytics.db', $connection->getParams()['path'] ?? null);
+                $database = (new ReflectionProperty(TrendQuery::class, 'database'))->getValue($query);
+                self::assertInstanceOf(AnalyticsDatabase::class, $database);
+                self::assertSame($project->dir . '/var/data/analytics.db', $database->connection()->getParams()['path'] ?? null);
             }
         } finally {
             $project->remove();
@@ -396,6 +395,7 @@ final class ConfigServicesTest extends TestCase
 
     private function assertServicesAreAutowired(ContainerBuilder $container): void
     {
+        self::assertTrue($container->getDefinition(DebugDump::class)->isPublic(), 'the extension class asks the container for it');
         self::assertSame(
             [HitClassifier::class, SpoolHitWriter::class, FailureReporter::class, '/bolt', 'prod', 'bool', DebugDump::class],
             self::arguments($container, CollectListener::class),
@@ -426,7 +426,7 @@ final class ConfigServicesTest extends TestCase
             self::arguments($container, ApiController::class)
         );
         self::assertSame(
-            [Config::class, ConfigLoader::class, UrlGeneratorInterface::class, Environment::class, BoltPageCatalog::class, InsightsReport::class, InsightFormatter::class, AuthorizationCheckerInterface::class, SiteTime::class],
+            [Config::class, ConfigLoader::class, UrlGeneratorInterface::class, Environment::class, BoltPageCatalog::class, InsightsReport::class, InsightFormatter::class, AuthorizationCheckerInterface::class, SiteTime::class, DebugDump::class],
             self::arguments($container, AnalyticsController::class)
         );
         // The analytics page and the menu item (its warning icon) share it.
@@ -486,7 +486,6 @@ final class ConfigServicesTest extends TestCase
         return array_values(array_map(static fn (mixed $argument): string => match (true) {
             $argument instanceof Reference => (string) $argument,
             $argument instanceof Definition => (string) $argument->getClass(),
-            $argument instanceof Expression => 'expression ' . $argument,
             $argument instanceof ServiceClosureArgument => 'closure of ' . self::arguments(new ContainerBuilder(), '', $argument->getValues())[0],
             $argument instanceof IteratorArgument => 'iterator of ' . implode(', ', self::sorted(self::arguments(new ContainerBuilder(), '', $argument->getValues()))),
             is_string($argument) => $argument,

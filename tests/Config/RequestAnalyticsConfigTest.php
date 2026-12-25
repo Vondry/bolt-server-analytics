@@ -606,6 +606,66 @@ final class RequestAnalyticsConfigTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function unresolvable(): iterable
+    {
+        yield 'variable that is not set' => ['%env(RA_TEST_NOT_SET)%', '', '"RA_TEST_NOT_SET", which is not set'];
+        yield 'part that is not set' => ['%env(RA_TEST_NOT_SET)%/ra', '', '"RA_TEST_NOT_SET", which is not set'];
+        yield 'one of two' => ['mysql://%env(RA_TEST_SET)%:%env(RA_TEST_NOT_SET)%@db/ra', 'secret-user', '"RA_TEST_NOT_SET", which is not set'];
+        yield 'processor of Symfony' => ['%env(resolve:RA_TEST_SET)%', '/data', '"resolve:RA_TEST_SET", which is not set'];
+        yield 'empty variable' => ['%env(RA_TEST_SET)%', ' ', 'has no value'];
+    }
+
+    /**
+     * Without its variable a place would be another one: `%env(X)%` a file of that name in the
+     * project, `%env(X)%/ra.db` one in the root of the disk. A cron without the variables of the web
+     * server emptied the shared spool into it, and said "OK".
+     */
+    #[DataProvider('unresolvable')]
+    public function testPlacesNeedTheirEnvironmentVariables(string $value, string $variable, string $message): void
+    {
+        $_ENV['RA_TEST_SET'] = $variable;
+
+        try {
+            foreach (['storage' => 'database', 'collector' => 'spool_dir'] as $section => $key) {
+                try {
+                    RequestAnalyticsConfig::fromArray([
+                        $section => [
+                            $key => $value,
+                        ],
+                    ], '/project');
+                    self::fail(sprintf('Accepted as `%s.%s`.', $section, $key));
+                } catch (InvalidArgumentException $exception) {
+                    self::assertStringContainsString(sprintf('`%s.%s`', $section, $key), $exception->getMessage());
+                    self::assertStringContainsString($message, $exception->getMessage());
+                    self::assertStringNotContainsString('secret-user', $exception->getMessage(), 'shown on the dashboard, and logged');
+                }
+            }
+        } finally {
+            unset($_ENV['RA_TEST_SET']);
+        }
+    }
+
+    /**
+     * An empty part is a value, such as a password that is empty.
+     */
+    public function testAnEmptyPartOfADatabaseUrlIsAllowed(): void
+    {
+        $_ENV['RA_TEST_EMPTY'] = '';
+
+        try {
+            self::assertSame('mysql://stats:@db/ra', RequestAnalyticsConfig::fromArray([
+                'storage' => [
+                    'database' => 'mysql://stats:%env(RA_TEST_EMPTY)%@db/ra',
+                ],
+            ], '/project')->storageDatabase);
+        } finally {
+            unset($_ENV['RA_TEST_EMPTY']);
+        }
+    }
+
+    /**
      * The example config of request-analytics.md works as it is.
      */
     public function testConfigOfTheSpecificationIsValid(): void

@@ -37,6 +37,21 @@ final class PackageTest extends TestCase
     }
 
     /**
+     * A project on `dev-main` counts as the newest version: raised with every minor release.
+     */
+    public function testBranchAliasIsOfTheNewestVersion(): void
+    {
+        self::assertSame(1, preg_match('/^## \[(\d+\.\d+)\.\d+\]/m', (string) file_get_contents(dirname(__DIR__) . '/CHANGELOG.md'), $newest));
+        $composer = json_decode((string) file_get_contents(dirname(__DIR__) . '/composer.json'), true, 16, JSON_THROW_ON_ERROR);
+        self::assertIsArray($composer);
+        self::assertIsArray($composer['extra'] ?? null);
+
+        self::assertSame([
+            'dev-main' => $newest[1] . '.x-dev',
+        ], $composer['extra']['branch-alias'] ?? null);
+    }
+
+    /**
      * Not left to what Bolt happens to install.
      */
     public function testEveryPackageTheCodeUsesIsRequired(): void

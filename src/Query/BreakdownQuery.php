@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Query;
 
-use Doctrine\DBAL\Connection;
 use InvalidArgumentException;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use TomVondracek\RequestAnalytics\Collector\UserAgentParser;
 use TomVondracek\RequestAnalytics\Config\RequestAnalyticsConfig;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
@@ -40,8 +38,7 @@ final readonly class BreakdownQuery
     private const MAX_SLICES = 7;
 
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
     ) {
     }
@@ -97,7 +94,7 @@ final readonly class BreakdownQuery
      */
     public function daily(DayRange $range): array
     {
-        $rows = $this->connection->fetchAllAssociative(
+        $rows = $this->database->connection()->fetchAllAssociative(
             sprintf(
                 'SELECT day, device, browser, SUM(hits) AS views, SUM(CASE WHEN is_entry THEN hits ELSE 0 END) AS entries FROM %s WHERE day >= :from AND day <= :to GROUP BY day, device, browser',
                 $this->tables->clients(),
@@ -130,7 +127,7 @@ final readonly class BreakdownQuery
     private function values(string $dimension, string $metric, DayRange $range): array
     {
         // The dimension is one of the known column names, see DIMENSIONS.
-        $rows = $this->connection->fetchAllAssociative(
+        $rows = $this->database->connection()->fetchAllAssociative(
             sprintf(
                 'SELECT %1$s AS name, SUM(hits) AS value FROM %2$s WHERE day >= :from AND day <= :to%3$s GROUP BY %1$s',
                 $dimension,

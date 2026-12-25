@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace TomVondracek\RequestAnalytics\Query;
 
 use Doctrine\DBAL\ArrayParameterType;
-use Doctrine\DBAL\Connection;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 use TomVondracek\RequestAnalytics\Storage\TableNames;
 
@@ -20,8 +18,7 @@ use TomVondracek\RequestAnalytics\Storage\TableNames;
 final readonly class SourcesQuery
 {
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
     ) {
     }
@@ -81,7 +78,7 @@ final readonly class SourcesQuery
             return;
         }
 
-        $rows = $this->connection->iterateAssociative(
+        $rows = $this->database->connection()->iterateAssociative(
             sprintf('SELECT campaign, day, SUM(hits) AS visits FROM %s WHERE day >= :from AND day <= :to AND campaign IN (:campaigns) GROUP BY campaign, day', $this->tables->sources()),
             ...self::campaignParameters($range, $campaigns)
         );
@@ -110,7 +107,7 @@ final readonly class SourcesQuery
             'source' => self::text($row['source'] ?? null),
             'path' => self::text($row['path'] ?? null),
             'visits' => self::int($row['visits'] ?? null),
-        ], $this->connection->fetchAllAssociative(
+        ], $this->database->connection()->fetchAllAssociative(
             sprintf('SELECT campaign, channel, source, path, SUM(hits) AS visits FROM %s WHERE day >= :from AND day <= :to AND campaign IN (:campaigns) GROUP BY campaign, channel, source, path ORDER BY SUM(hits) DESC, campaign, channel, source, path LIMIT %d', $this->tables->sources(), TopRows::LIMIT),
             ...self::campaignParameters($range, $campaigns)
         ));
@@ -158,8 +155,8 @@ final readonly class SourcesQuery
         ];
 
         return [
-            'campaigns' => self::int($this->connection->fetchOne(sprintf("SELECT COUNT(DISTINCT campaign) FROM %s WHERE day >= :from AND day <= :to AND campaign <> ''", $this->tables->sources()), $parameters)),
-            'aliases' => self::int($this->connection->fetchOne(sprintf('SELECT COUNT(DISTINCT via) FROM %s WHERE day >= :from AND day <= :to', $this->tables->aliases()), $parameters)),
+            'campaigns' => self::int($this->database->connection()->fetchOne(sprintf("SELECT COUNT(DISTINCT campaign) FROM %s WHERE day >= :from AND day <= :to AND campaign <> ''", $this->tables->sources()), $parameters)),
+            'aliases' => self::int($this->database->connection()->fetchOne(sprintf('SELECT COUNT(DISTINCT via) FROM %s WHERE day >= :from AND day <= :to', $this->tables->aliases()), $parameters)),
         ];
     }
 
@@ -212,7 +209,7 @@ final readonly class SourcesQuery
      */
     private function rows(string $sql, string $table, DayRange $range): array
     {
-        return $this->connection->fetchAllAssociative(sprintf($sql, $table), [
+        return $this->database->connection()->fetchAllAssociative(sprintf($sql, $table), [
             'from' => $range->from,
             'to' => $range->to,
         ]);

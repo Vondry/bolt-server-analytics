@@ -97,19 +97,19 @@ final readonly class Pipeline
 
     public function spoolIngestor(): SpoolIngestor
     {
-        return new SpoolIngestor($this->project->configLoader(), $this->database->connection, $this->database->tables, $this->state());
+        return new SpoolIngestor($this->project->configLoader(), $this->analyticsDatabase(), $this->database->tables, $this->state());
     }
 
     public function state(): RollupState
     {
-        return new RollupState($this->database->connection, $this->database->tables);
+        return new RollupState($this->analyticsDatabase(), $this->database->tables);
     }
 
-    public function rollupService(): RollupService
+    public function rollupService(?DailyCap $dailyCap = null): RollupService
     {
         return new RollupService(
             $this->project->configLoader(),
-            $this->database->connection,
+            $this->analyticsDatabase(),
             $this->database->tables,
             new Aggregates($this->database->tables),
             new UpsertSqlBuilder(),
@@ -117,22 +117,23 @@ final readonly class Pipeline
             $this->state(),
             $this->project->siteTime(),
             $this->project->dir,
-            $this->dailyCap(),
+            $dailyCap ?? $this->dailyCap(),
         );
     }
 
     /**
      * @param int $maxRows rows of a day in one table
+     * @param int $oldMaxRows missing pages of a day that is long past
      */
-    public function dailyCap(int $maxRows = DailyCap::MAX_ROWS): DailyCap
+    public function dailyCap(int $maxRows = DailyCap::MAX_ROWS, int $oldMaxRows = DailyCap::OLD_MAX_ROWS): DailyCap
     {
-        return new DailyCap($this->database->connection, $this->database->tables, $maxRows);
+        return new DailyCap($this->analyticsDatabase(), $this->database->tables, $maxRows, $oldMaxRows);
     }
 
     public function eraser(int $lockWaitMs = 0): StatisticsEraser
     {
         return new StatisticsEraser(
-            $this->database->connection,
+            $this->analyticsDatabase(),
             $this->database->tables,
             new Aggregates($this->database->tables),
             $this->spoolIngestor(),
@@ -145,22 +146,22 @@ final readonly class Pipeline
 
     public function trendQuery(): TrendQuery
     {
-        return new TrendQuery($this->database->connection, $this->database->tables, $this->project->siteTime());
+        return new TrendQuery($this->analyticsDatabase(), $this->database->tables, $this->project->siteTime());
     }
 
     public function breakdownQuery(): BreakdownQuery
     {
-        return new BreakdownQuery($this->database->connection, $this->database->tables);
+        return new BreakdownQuery($this->analyticsDatabase(), $this->database->tables);
     }
 
     public function pagesReport(?PageCatalogInterface $catalog = null): PagesReport
     {
-        return new PagesReport(new PagesQuery($this->database->connection, $this->database->tables), $catalog ?? new FakePageCatalog(), $this->summaryReport());
+        return new PagesReport(new PagesQuery($this->analyticsDatabase(), $this->database->tables), $catalog ?? new FakePageCatalog(), $this->summaryReport());
     }
 
     public function contentGapsReport(?PageCatalogInterface $catalog = null): ContentGapsReport
     {
-        return new ContentGapsReport(new ContentGapsQuery($this->database->connection, $this->database->tables), $catalog ?? new FakePageCatalog(), $this->summaryReport());
+        return new ContentGapsReport(new ContentGapsQuery($this->analyticsDatabase(), $this->database->tables), $catalog ?? new FakePageCatalog(), $this->summaryReport());
     }
 
     /**
@@ -193,12 +194,12 @@ final readonly class Pipeline
 
     public function pageFlowReport(?PageCatalogInterface $catalog = null): PageFlowReport
     {
-        return new PageFlowReport(new FlowQuery($this->database->connection, $this->database->tables), $catalog ?? new FakePageCatalog(), $this->summaryReport());
+        return new PageFlowReport(new FlowQuery($this->analyticsDatabase(), $this->database->tables), $catalog ?? new FakePageCatalog(), $this->summaryReport());
     }
 
     public function trafficReport(): TrafficReport
     {
-        return new TrafficReport(new TrafficQuery($this->database->connection, $this->database->tables), $this->summaryReport(), $this->project->siteTime());
+        return new TrafficReport(new TrafficQuery($this->analyticsDatabase(), $this->database->tables), $this->summaryReport(), $this->project->siteTime());
     }
 
     /**
@@ -252,12 +253,12 @@ final readonly class Pipeline
 
     public function summaryReport(): SummaryReport
     {
-        return new SummaryReport(new SummaryQuery($this->database->connection, $this->database->tables), $this->project->siteTime());
+        return new SummaryReport(new SummaryQuery($this->analyticsDatabase(), $this->database->tables), $this->project->siteTime());
     }
 
     public function sourcesReport(?PageCatalogInterface $catalog = null): SourcesReport
     {
-        return new SourcesReport(new SourcesQuery($this->database->connection, $this->database->tables), $catalog ?? new FakePageCatalog(), $this->summaryReport());
+        return new SourcesReport(new SourcesQuery($this->analyticsDatabase(), $this->database->tables), $catalog ?? new FakePageCatalog(), $this->summaryReport());
     }
 
     /**
@@ -346,17 +347,17 @@ final readonly class Pipeline
      */
     public function insightsReport(array $rules = [], ?CacheInterface $cache = null): InsightsReport
     {
-        $connection = $this->database->connection;
+        $database = $this->analyticsDatabase();
         $tables = $this->database->tables;
 
         return new InsightsReport($rules, new DatabaseInsightData(
             $this->state(),
-            new SummaryQuery($connection, $tables),
-            new SourcesQuery($connection, $tables),
-            new PagesQuery($connection, $tables),
+            new SummaryQuery($database, $tables),
+            new SourcesQuery($database, $tables),
+            new PagesQuery($database, $tables),
             $this->breakdownQuery(),
-            new FlowQuery($connection, $tables),
-            new ContentGapsQuery($connection, $tables),
+            new FlowQuery($database, $tables),
+            new ContentGapsQuery($database, $tables),
         ), new FakePageCatalog(), $this->project->configLoader(), $this->project->siteTime(), $cache ?? new ArrayAdapter(), new MemoryLogger());
     }
 }

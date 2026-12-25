@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace TomVondracek\RequestAnalytics\Query;
 
 use Doctrine\DBAL\ArrayParameterType;
-use Doctrine\DBAL\Connection;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 use TomVondracek\RequestAnalytics\Storage\TableNames;
 
@@ -18,8 +16,7 @@ use TomVondracek\RequestAnalytics\Storage\TableNames;
 final readonly class ContentGapsQuery
 {
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
     ) {
     }
@@ -96,6 +93,15 @@ final readonly class ContentGapsQuery
     public function missingTotals(DayRange $range): array
     {
         return $this->totals($this->tables->notFound(), 'path', $range);
+    }
+
+    /**
+     * Requests for missing pages: missingTotals() without the pages, which
+     * take most of its time to tell apart.
+     */
+    public function missingRequests(DayRange $range): int
+    {
+        return self::int($this->rows('SELECT SUM(hits) AS hits FROM %s WHERE day >= :from AND day <= :to', $this->tables->notFound(), $range, [])[0]['hits'] ?? null);
     }
 
     /**
@@ -180,7 +186,7 @@ final readonly class ContentGapsQuery
      */
     private function rows(string $sql, string $table, DayRange $range, array $parameters): array
     {
-        return $this->connection->fetchAllAssociative(sprintf($sql, $table), [
+        return $this->database->connection()->fetchAllAssociative(sprintf($sql, $table), [
             'from' => $range->from,
             'to' => $range->to,
         ] + $parameters, isset($parameters['values']) ? [

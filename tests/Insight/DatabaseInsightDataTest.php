@@ -29,16 +29,16 @@ final class DatabaseInsightDataTest extends TestCase
     protected function setUp(): void
     {
         $this->pipeline = new Pipeline();
-        $connection = $this->pipeline->database->connection;
+        $database = $this->pipeline->analyticsDatabase();
         $tables = $this->pipeline->database->tables;
         $this->data = new DatabaseInsightData(
-            new RollupState($connection, $tables),
-            new SummaryQuery($connection, $tables),
-            new SourcesQuery($connection, $tables),
-            new PagesQuery($connection, $tables),
-            new BreakdownQuery($connection, $tables),
-            new FlowQuery($connection, $tables),
-            new ContentGapsQuery($connection, $tables),
+            new RollupState($database, $tables),
+            new SummaryQuery($database, $tables),
+            new SourcesQuery($database, $tables),
+            new PagesQuery($database, $tables),
+            new BreakdownQuery($database, $tables),
+            new FlowQuery($database, $tables),
+            new ContentGapsQuery($database, $tables),
         );
     }
 

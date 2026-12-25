@@ -65,6 +65,8 @@ REQUEST_ANALYTICS_DATABASE_URL="mysql://stats:secret@127.0.0.1:3306/bolt_stats?s
 - Bolt's own database is refused (the same SQLite file, or the same database on the same server).
 - On MySQL / MariaDB the tables are always `utf8mb4` / `utf8mb4_bin`, whatever the server's default.
 - Keep a SQLite file on local, persistent disk (not NFS), and include it in backups.
+- An environment variable the config names has to be set for cron, too. Where it is missing, nothing is stored and the
+  error names it.
 - When the database is unreachable, visits wait on disk (see [How it works](#how-it-works)) and the dashboard card says what
   is wrong. Connecting gives up after 5 seconds, so the backend never hangs on it.
 
@@ -140,15 +142,15 @@ privacy:
 
 debug:                           # see "Debugging the collection"
   dump: false                    # true: one line per request to var/log/request-analytics-debug.ndjson
-  until: ~                       # required with dump: true, e.g. '2026-11-23 18:00' (site timezone, in quotes)
+  until: ~                       # required with dump: true, e.g. '2026-11-23 18:00' (site timezone, in quotes); at most 31 days ahead
   max_mb: 20                     # the file stops growing at this size
 ```
 
 - A missing key means its default; an empty list (`[]`) is a list without entries.
 - A `tomvondracek-requestanalytics_local.yaml` next to it overrides single values.
 - Relative paths are relative to the project directory. Paths in the public folder are refused.
-- An invalid value is shown on the dashboard card and logged; the collector then pauses until it is fixed. An unknown
-  key (likely a typo) is only reported.
+- An invalid value is shown on the dashboard card and the Analytics page, and logged; the collector then pauses until it
+  is fixed. The rest of the backend is not affected. An unknown key (likely a typo) is only reported.
 
 ## How it works
 
@@ -260,7 +262,7 @@ To find out why a request is counted the way it is, or not at all, switch on the
 ```yaml
 debug:
   dump: true
-  until: '2026-11-23 18:00'      # required: the dump ends by itself
+  until: '2026-11-23 18:00'      # required, at most 31 days ahead: the dump ends by itself
 ```
 
 Each request of the site (not of the backend) is then appended to `var/log/request-analytics-debug.ndjson`, one JSON
@@ -276,9 +278,11 @@ with `APP_ENV=dev`, where nothing is collected: `collected` is then `false` and 
 
 The dump holds no secrets: only the headers the extension reads (never `Cookie`, `Authorization`, a CSRF token or an IP
 address such as `X-Forwarded-For`); in the URL and the Referer, only the values of parameters the extension reads
-(`utm_*`, `search_params`, the alias marker), the others as `***`; token-like path segments and e-mail addresses are
-masked too. Of any request of a visitor who sent GPC or DNT only the path, the signal and the decision. The dump stops at `until` or at `max_mb`, and the file is
-deleted 7 days after its last line. It is still a record per request: switch it on only for as long as you need it.
+(`utm_*`, `search_params`, the alias marker), the others as `***`; tokens, phone numbers and e-mail addresses are masked
+too, by the rules of the statistics. Of any request of a visitor who sent GPC or DNT only the path, the signal and the
+decision. The dump stops at `until` or at `max_mb`, and the file is deleted 7 days after its last line. The Analytics
+page and the dashboard card say while it runs. It is still a record per request: switch it on only for as long as you
+need it.
 
 ## The Analytics page
 
@@ -362,11 +366,11 @@ the redirect itself:
 - **Untrusted input:** URLs, Referers, UTM values and search terms are normalised to safe whitelists before they are
   stored (e.g. `/a/<script>` is stored as `/a/%3Cscript%3E`), checked again when read from the spool, and escaped
   when shown.
-- **Floods:** made-up values (random missing pages, Referers, search terms, campaigns) can't fill the database: of a day with
-  more than 5 000 rows in one table, the values with the most hits over 28 days stay, and the others are added up as
-  "(other)". The totals stay right. Reports read the 5 000 largest groups and count the rest, so their memory use does
-  not depend on what somebody sends. The User-Agent is classified in each process, with no shared cache anybody could
-  fill.
+- **Floods:** made-up values (random missing pages, Referers, search terms, campaigns) can't fill the database: of a day
+  with more than 5 000 rows in one table, the values with the most hits over 28 days stay, and the others are added up
+  as "(other)". Of missing pages, 500 a day stay once they are older than 90 days. The totals stay right. Reports read
+  the 5 000 largest groups and count the rest, so their memory use does not depend on what somebody sends. The
+  User-Agent is classified in each process, with no shared cache anybody could fill.
 - **Debug dump:** off by default, ends by itself (`debug.until`, `debug.max_mb`, deleted 7 days later), never holds a
   cookie, an IP address or a secret of the URL (see [Debugging the collection](#debugging-the-collection)).
 - **At rest:** files are owner-and-group only and never in the public folder. Deleted rows are overwritten

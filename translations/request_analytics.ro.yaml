@@ -290,3 +290,4 @@
 'All statistics were deleted.': 'Toate statisticile au fost șterse.'
 'The statistics of the chosen period were deleted.': 'Statisticile perioadei alese au fost șterse.'
 'The statistics are being aggregated right now. Try again in a minute.': 'Statisticile sunt agregate chiar acum. Încercați din nou peste un minut.'
+'A debug dump records every request until %date%. Switch `debug.dump` off once you have what you need.': 'Un jurnal de depanare înregistrează fiecare cerere până la %date%. Dezactivați `debug.dump` după ce aveți ce vă trebuie.'

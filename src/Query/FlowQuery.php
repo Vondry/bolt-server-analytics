@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace TomVondracek\RequestAnalytics\Query;
 
 use Doctrine\DBAL\ArrayParameterType;
-use Doctrine\DBAL\Connection;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 use TomVondracek\RequestAnalytics\Storage\TableNames;
 
@@ -17,8 +15,7 @@ use TomVondracek\RequestAnalytics\Storage\TableNames;
 final readonly class FlowQuery
 {
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
     ) {
     }
@@ -33,7 +30,7 @@ final readonly class FlowQuery
      */
     public function around(DayRange $range, array $paths): array
     {
-        $rows = $this->connection->fetchAllAssociative(
+        $rows = $this->database->connection()->fetchAllAssociative(
             sprintf(
                 'SELECT from_path, to_path, SUM(hits) AS hits FROM %s WHERE day >= :from AND day <= :to AND (from_path IN (:paths) OR to_path IN (:paths)) GROUP BY from_path, to_path ORDER BY SUM(hits) DESC, from_path, to_path LIMIT %d',
                 $this->tables->transitions(),
@@ -74,7 +71,7 @@ final readonly class FlowQuery
      */
     private function rest(DayRange $range, array $paths, array $moves): array
     {
-        $row = $this->connection->fetchAssociative(
+        $row = $this->database->connection()->fetchAssociative(
             sprintf(
                 'SELECT SUM(CASE WHEN from_path NOT IN (:paths) THEN hits ELSE 0 END) AS arrivals, SUM(CASE WHEN to_path NOT IN (:paths) THEN hits ELSE 0 END) AS departures FROM %s WHERE day >= :from AND day <= :to AND (from_path IN (:paths) OR to_path IN (:paths))',
                 $this->tables->transitions(),
@@ -117,7 +114,7 @@ final readonly class FlowQuery
      */
     public function into(DayRange $range, string $prefix): array
     {
-        $rows = $this->connection->fetchAllAssociative(
+        $rows = $this->database->connection()->fetchAllAssociative(
             sprintf(
                 'SELECT from_path, to_path, SUM(hits) AS hits FROM %s WHERE day >= :from AND day <= :to AND (to_path = :prefix OR to_path LIKE :below) GROUP BY from_path, to_path ORDER BY SUM(hits) DESC, from_path, to_path LIMIT %d',
                 $this->tables->transitions(),
@@ -157,7 +154,7 @@ final readonly class FlowQuery
      */
     public function views(DayRange $range, array $paths): array
     {
-        $row = $this->connection->fetchAssociative(
+        $row = $this->database->connection()->fetchAssociative(
             sprintf(
                 'SELECT SUM(hits) AS views, SUM(CASE WHEN is_entry THEN hits ELSE 0 END) AS entries FROM %s WHERE day >= :from AND day <= :to AND path IN (:paths)',
                 $this->tables->pages(),

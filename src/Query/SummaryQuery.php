@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace TomVondracek\RequestAnalytics\Query;
 
-use Doctrine\DBAL\Connection;
-use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use TomVondracek\RequestAnalytics\Storage\AnalyticsDatabase;
 use TomVondracek\RequestAnalytics\Storage\TableNames;
 
@@ -15,8 +13,7 @@ use TomVondracek\RequestAnalytics\Storage\TableNames;
 final readonly class SummaryQuery
 {
     public function __construct(
-        #[Autowire(expression: AnalyticsDatabase::CONNECTION)]
-        private Connection $connection,
+        private AnalyticsDatabase $database,
         private TableNames $tables,
     ) {
     }
@@ -26,7 +23,7 @@ final readonly class SummaryQuery
      */
     public function totals(DayRange $range): array
     {
-        $row = $this->connection->fetchAssociative(
+        $row = $this->database->connection()->fetchAssociative(
             sprintf('SELECT SUM(pageviews) AS pageviews, SUM(entries) AS visits, SUM(not_found) AS not_found, SUM(bots) AS bots FROM %s WHERE day >= :from AND day <= :to', $this->tables->daily()),
             [
                 'from' => $range->from,
@@ -51,7 +48,7 @@ final readonly class SummaryQuery
      */
     public function daily(DayRange $range): array
     {
-        $rows = $this->connection->fetchAllAssociative(
+        $rows = $this->database->connection()->fetchAllAssociative(
             sprintf('SELECT day, SUM(pageviews) AS pageviews, SUM(entries) AS visits, SUM(bots) AS bots FROM %s WHERE day >= :from AND day <= :to GROUP BY day', $this->tables->daily()),
             [
                 'from' => $range->from,
@@ -79,7 +76,7 @@ final readonly class SummaryQuery
      */
     public function firstDay(): ?string
     {
-        $day = $this->connection->fetchOne(sprintf('SELECT MIN(day) FROM %s', $this->tables->daily()));
+        $day = $this->database->connection()->fetchOne(sprintf('SELECT MIN(day) FROM %s', $this->tables->daily()));
 
         return is_string($day) && $day !== '' ? mb_substr($day, 0, 10) : null;
     }
