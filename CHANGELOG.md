@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-25
+
 The rules for what counts as a visit were checked against every request of two live sites in 30 days. Expect fewer
 page views and visits, and more bots, from the day of the update: on those sites 60 % of the page views were bots.
 Numbers from before stay as they are, so comparisons and the "visits dropped" insight show the difference for a while.
@@ -215,7 +217,9 @@ If your config file lists `exclude_paths`, add `'/\.well-known/'` and the extens
 - Translations into every language of Bolt's backend, plus Portuguese and
   Romanian.
 
-[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.6...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/Vondry/bolt-server-analytics/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.6...v1.3.0
 [1.2.6]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.5...v1.2.6
 [1.2.5]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.3...v1.2.4
