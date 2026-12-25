@@ -6,6 +6,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- `framework.trusted_hosts` works again: the extension asked for the `Host` before Symfony checked it, and requests
+  with an untrusted or malformed one were let through instead of refused with a 400.
+- The debug dump masks phone numbers and lowercase tokens, like the statistics.
+
+### Changed
+
+- `debug.until` may be at most 31 days ahead. With a later date the dump is off, and the dashboard card and the Analytics
+  page say so. They also say while a dump runs. **If you use the dump, check the date.**
+- The file of the debug dump is deleted 7 days after its last line, also when the dump is still on.
+- Of the missing pages of a day older than 90 days, only the 500 most requested are kept; the others are added up as
+  "(other)". A normal site has fewer.
+
+### Fixed
+
+- An invalid config, a database directory that can't be created or a missing PHP extension took down every backend
+  page (after Bolt's menu cache had expired). Now only the statistics stop, and the Analytics page says why.
+- An environment variable that is not set (`%env(…)%` in `storage.database` or `spool_dir`) is an error that names it.
+  Before, the statistics went to a new SQLite file in the project directory. If you find a file named like
+  `%env(REQUEST_ANALYTICS_DATABASE_URL)%` there, it holds the visits cron moved into it.
+- The daily cleanup stays within the time budget and continues with the next rollup, so it also ends after a flood.
+- With several web servers, the cleanup and deleting statistics wait for a rollup of another server.
+- The broken links card is faster for long periods.
+
 ## [1.4.0] - 2026-12-25
 
 The rules for what counts as a visit were checked against every request of two live sites in 30 days. Expect fewer

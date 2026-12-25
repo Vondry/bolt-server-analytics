@@ -6,6 +6,11 @@ Thumbs.db
 .idea/
 .vscode/
 
+### Debug dumps of sites (one record per visitor's request) and audits of
+### problems that may not be fixed yet: never in this public repository
+*.ndjson
+/AUDIT*.md
+
 ### Local AI tooling
 .bob/
 .claude/settings.local.json
