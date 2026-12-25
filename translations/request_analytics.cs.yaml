@@ -290,3 +290,4 @@
 'All statistics were deleted.': 'Všechny statistiky byly smazány.'
 'The statistics of the chosen period were deleted.': 'Statistiky zvoleného období byly smazány.'
 'The statistics are being aggregated right now. Try again in a minute.': 'Statistiky se právě zpracovávají. Zkuste to znovu za minutu.'
+'A debug dump records every request until %date%. Switch `debug.dump` off once you have what you need.': 'Ladicí výpis zaznamenává každý požadavek do %date%. Až budete mít, co potřebujete, vypněte `debug.dump`.'

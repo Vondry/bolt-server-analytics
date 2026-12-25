@@ -290,3 +290,4 @@
 'All statistics were deleted.': 'Toutes les statistiques ont été supprimées.'
 'The statistics of the chosen period were deleted.': 'Les statistiques de la période choisie ont été supprimées.'
 'The statistics are being aggregated right now. Try again in a minute.': 'Les statistiques sont en cours d’agrégation. Réessayez dans une minute.'
+'A debug dump records every request until %date%. Switch `debug.dump` off once you have what you need.': 'Un journal de débogage enregistre chaque requête jusqu’au %date%. Désactivez `debug.dump` dès que vous avez ce qu’il vous faut.'

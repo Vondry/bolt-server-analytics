@@ -11,6 +11,7 @@ use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Throwable;
 use TomVondracek\RequestAnalytics\Config\ConfigLoader;
 use TomVondracek\RequestAnalytics\Config\RequestAnalyticsConfig;
+use TomVondracek\RequestAnalytics\Diagnostics\DebugDump;
 use TomVondracek\RequestAnalytics\Security\AnalyticsVoter;
 use TomVondracek\RequestAnalytics\Widget\TrendWidget;
 
@@ -61,7 +62,8 @@ final class Extension extends BaseExtension
 
         if ($config->enabled) {
             $router = $this->getService('router');
-            $this->addWidget(new TrendWidget($config, $router instanceof UrlGeneratorInterface ? $router : null));
+            $debugDump = $this->getService(DebugDump::class);
+            $this->addWidget(new TrendWidget($config, $router instanceof UrlGeneratorInterface ? $router : null, debugDump: $debugDump instanceof DebugDump ? $debugDump : null));
         }
     }
 

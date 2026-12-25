@@ -290,3 +290,4 @@
 'All statistics were deleted.': 'Tüm istatistikler silindi.'
 'The statistics of the chosen period were deleted.': 'Seçilen dönemin istatistikleri silindi.'
 'The statistics are being aggregated right now. Try again in a minute.': 'İstatistikler şu anda toplanıyor. Bir dakika sonra tekrar deneyin.'
+'A debug dump records every request until %date%. Switch `debug.dump` off once you have what you need.': 'Bir hata ayıklama dökümü %date% tarihine kadar her isteği kaydeder. İhtiyacınız olanı aldığınızda `debug.dump` ayarını kapatın.'

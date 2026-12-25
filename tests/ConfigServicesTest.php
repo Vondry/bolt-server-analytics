@@ -395,6 +395,7 @@ final class ConfigServicesTest extends TestCase
 
     private function assertServicesAreAutowired(ContainerBuilder $container): void
     {
+        self::assertTrue($container->getDefinition(DebugDump::class)->isPublic(), 'the extension class asks the container for it');
         self::assertSame(
             [HitClassifier::class, SpoolHitWriter::class, FailureReporter::class, '/bolt', 'prod', 'bool', DebugDump::class],
             self::arguments($container, CollectListener::class),
@@ -425,7 +426,7 @@ final class ConfigServicesTest extends TestCase
             self::arguments($container, ApiController::class)
         );
         self::assertSame(
-            [Config::class, ConfigLoader::class, UrlGeneratorInterface::class, Environment::class, BoltPageCatalog::class, InsightsReport::class, InsightFormatter::class, AuthorizationCheckerInterface::class, SiteTime::class],
+            [Config::class, ConfigLoader::class, UrlGeneratorInterface::class, Environment::class, BoltPageCatalog::class, InsightsReport::class, InsightFormatter::class, AuthorizationCheckerInterface::class, SiteTime::class, DebugDump::class],
             self::arguments($container, AnalyticsController::class)
         );
         // The analytics page and the menu item (its warning icon) share it.

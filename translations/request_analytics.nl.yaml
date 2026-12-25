@@ -290,3 +290,4 @@
 'All statistics were deleted.': 'Alle statistieken zijn verwijderd.'
 'The statistics of the chosen period were deleted.': 'De statistieken van de gekozen periode zijn verwijderd.'
 'The statistics are being aggregated right now. Try again in a minute.': 'De statistieken worden op dit moment samengevoegd. Probeer het over een minuut opnieuw.'
+'A debug dump records every request until %date%. Switch `debug.dump` off once you have what you need.': 'Een debugdump legt elk verzoek vast tot %date%. Zet `debug.dump` uit zodra u hebt wat u nodig hebt.'

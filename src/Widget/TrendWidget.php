@@ -13,6 +13,7 @@ use Throwable;
 use TomVondracek\RequestAnalytics\Config\RequestAnalyticsConfig;
 use TomVondracek\RequestAnalytics\Controller\AnalyticsController;
 use TomVondracek\RequestAnalytics\Controller\ApiController;
+use TomVondracek\RequestAnalytics\Diagnostics\DebugDump;
 use TomVondracek\RequestAnalytics\Twig\CspNonce;
 
 /**
@@ -35,11 +36,13 @@ final class TrendWidget extends BaseWidget implements TwigAwareInterface
     /**
      * @param RequestAnalyticsConfig|null $config null when the config could not be loaded
      * @param string|null $configError what is wrong with the config, shown instead of the chart
+     * @param DebugDump|null $debugDump null before the container knows the extension
      */
     public function __construct(
         private readonly ?RequestAnalyticsConfig $config = null,
         private readonly ?UrlGeneratorInterface $urlGenerator = null,
         private readonly ?string $configError = null,
+        private readonly ?DebugDump $debugDump = null,
     ) {
         if ($config instanceof RequestAnalyticsConfig) {
             $this->target = $config->widgetTarget;
@@ -54,7 +57,8 @@ final class TrendWidget extends BaseWidget implements TwigAwareInterface
         return parent::run($params + [
             'trend' => $this->settings(),
             'error' => $this->configError,
-            'warnings' => $this->config instanceof RequestAnalyticsConfig ? $this->config->warnings : [],
+            'warnings' => $this->config instanceof RequestAnalyticsConfig ? [...$this->config->warnings, ...$this->debugDump?->warnings() ?? []] : [],
+            'dumpUntil' => $this->config instanceof RequestAnalyticsConfig ? $this->debugDump?->runsUntil()?->format('Y-m-d H:i') : null,
             'nonce' => $this->nonces(),
         ]);
     }

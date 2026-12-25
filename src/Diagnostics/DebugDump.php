@@ -7,12 +7,13 @@ namespace TomVondracek\RequestAnalytics\Diagnostics;
 use Bolt\Widget\Injector\RequestZone;
 use DateTimeImmutable;
 use RuntimeException;
+use Symfony\Component\DependencyInjection\Attribute\Autoconfigure;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Throwable;
 use TomVondracek\RequestAnalytics\Collector\ClassificationTrace;
 use TomVondracek\RequestAnalytics\Collector\Hit;
+use TomVondracek\RequestAnalytics\Collector\Normalizer;
 use TomVondracek\RequestAnalytics\Config\ConfigLoader;
 use TomVondracek\RequestAnalytics\Config\RequestAnalyticsConfig;
 use TomVondracek\RequestAnalytics\SiteTime;
@@ -28,21 +29,34 @@ use TomVondracek\RequestAnalytics\Storage\PrivateFiles;
  * - headers from a fixed list only: never `Cookie` (the admin's session),
  *   `Authorization`, a CSRF token, or an IP address (`X-Forwarded-For`, …);
  *   of `Signature` and `Signature-Input` only that they were sent
- * - in the URL and the Referer, values of parameters named like a secret
- *   (`token`, `password`, `key`, `code`, …), path segments that look like
- *   tokens (random strings, hashes, UUIDs, JWTs) and e-mail addresses are
- *   masked
+ * - in the URL and the Referer, the values of parameters the extension does
+ *   not read, path segments and values that are tokens (random strings,
+ *   hashes, UUIDs, JWTs), phone numbers and e-mail addresses are masked, by
+ *   the rules of the statistics (Normalizer)
  * - of a visitor who sent an opt-out signal (GPC, DNT) only the path, the
  *   signal and the decision
  *
- * Ends by itself: only until `debug.until`, and up to `debug.max_mb`. The
- * file is deleted DELETE_AFTER_DAYS after its last line (by the daily
- * cleanup of the rollup). Owner and group only, never in the public folder.
+ * Ends by itself: only until `debug.until`, at most MAX_DAYS ahead, and up to
+ * `debug.max_mb`. The Analytics page and the dashboard card say that it runs.
+ * The file is deleted DELETE_AFTER_DAYS after its last line (by the daily
+ * cleanup of the rollup), whether the dump is over or not: a full one would
+ * lie there until its end. Owner and group only, never in the public folder.
+ *
+ * Public: the extension class, which Bolt builds without the container, asks
+ * for it for the dashboard card.
  */
+#[Autoconfigure(public: true)]
 final readonly class DebugDump
 {
     public const FILE = 'var/log/request-analytics-debug.ndjson';
     public const DELETE_AFTER_DAYS = 7;
+
+    /**
+     * How far ahead `debug.until` may be. A dump until next year is one that
+     * nobody remembers.
+     */
+    public const MAX_DAYS = 31;
+
     public const MASK = '***';
 
     /**
@@ -71,15 +85,16 @@ final readonly class DebugDump
     private const READABLE = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id'];
 
     /**
-     * Path segments that are tokens rather than names: random strings of
-     * mixed case with digits, hashes of 16+ hex characters, UUIDs, JWTs.
+     * Shorter random strings than those Normalizer::isSensitive() knows, of
+     * mixed case with digits: here a wrong guess costs only a name.
      */
-    private const SECRET_SEGMENTS = [
-        '~^(?=(?:[^0-9]*[0-9]){2})(?=[^a-z]*[a-z])(?=[^A-Z]*[A-Z])[A-Za-z0-9_-]{16,}$~',
-        '~^[0-9a-f]{16,}$~i',
-        '~^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$~i',
-        '~^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$~',
-    ];
+    private const SHORT_TOKEN = '~^(?=(?:[^0-9]*[0-9]){2})(?=[^a-z]*[a-z])(?=[^A-Z]*[A-Z])[A-Za-z0-9_-]{16,}$~';
+
+    /**
+     * Characters of a value the statistics keep at most: what is longer is
+     * written as they keep it.
+     */
+    private const VALUE_LENGTH = 64;
 
     private const EMAIL = '/[^\s@\/&=?#]+@[^\s@\/&=?#]+\.[^\s@\/&=?#]+/u';
     private const HEADER_LENGTH = 512;
@@ -99,11 +114,11 @@ final readonly class DebugDump
      */
     public function isActive(): bool
     {
-        $config = $this->configLoader->load();
-        if (! $this->isRunning($config)) {
+        if (! $this->runsUntil() instanceof DateTimeImmutable) {
             return false;
         }
 
+        $config = $this->configLoader->load();
         $file = $this->file();
         clearstatcache(true, $file);
         $size = @filesize($file);
@@ -158,8 +173,7 @@ final readonly class DebugDump
     }
 
     /**
-     * Deletes the file DELETE_AFTER_DAYS after its last line, unless the
-     * dump is still running.
+     * Deletes the file DELETE_AFTER_DAYS after its last line.
      *
      * @return bool whether it was deleted
      */
@@ -168,19 +182,8 @@ final readonly class DebugDump
         $file = $this->file();
         clearstatcache(true, $file);
         $modified = @filemtime($file);
-        if ($modified === false || time() - $modified < self::DELETE_AFTER_DAYS * 86_400) {
-            return false;
-        }
 
-        try {
-            if ($this->isRunning($this->configLoader->load())) {
-                return false;
-            }
-        } catch (Throwable) {
-            // A broken config: the dump does not run.
-        }
-
-        return @unlink($file);
+        return $modified !== false && time() - $modified >= self::DELETE_AFTER_DAYS * 86_400 && @unlink($file);
     }
 
     public function file(): string
@@ -188,17 +191,50 @@ final readonly class DebugDump
         return $this->projectDir . '/' . self::FILE;
     }
 
-    private function isRunning(RequestAnalyticsConfig $config): bool
+    /**
+     * When the running dump ends, in the site timezone; null when none runs.
+     */
+    public function runsUntil(): ?DateTimeImmutable
+    {
+        $until = $this->until($this->configLoader->load());
+
+        return $until instanceof DateTimeImmutable && ! $this->isTooFar($until) && $this->siteTime->now() < $until ? $until : null;
+    }
+
+    /**
+     * What is wrong with `debug.until`, for the administrator. The dump is
+     * off then, and the statistics go on.
+     *
+     * @return list<string>
+     */
+    public function warnings(): array
+    {
+        $until = $this->until($this->configLoader->load());
+
+        return $until instanceof DateTimeImmutable && $this->isTooFar($until)
+            ? [sprintf('The Request Analytics `debug.until` must be at most %d days ahead, "%s" given: the debug dump is off. Check config/extensions/%s.yaml.', self::MAX_DAYS, $until->format('Y-m-d H:i'), ConfigLoader::CONFIG_BASENAME)]
+            : [];
+    }
+
+    /**
+     * `debug.until` in the site timezone; null when the dump is off.
+     */
+    private function until(RequestAnalyticsConfig $config): ?DateTimeImmutable
     {
         if (! $config->debugDump || $config->debugUntil === null) {
-            return false;
+            return null;
         }
 
         $until = str_starts_with($config->debugUntil, '@')
             ? $this->siteTime->at((int) mb_substr($config->debugUntil, 1))
             : DateTimeImmutable::createFromFormat('Y-m-d H:i:s', $config->debugUntil, $this->siteTime->timezone());
 
-        return $until !== false && $this->siteTime->now() < $until;
+        return $until === false ? null : $until;
+    }
+
+    private function isTooFar(DateTimeImmutable $until): bool
+    {
+        return $until > $this->siteTime->now()->modify(sprintf('+%d days', self::MAX_DAYS));
     }
 
     /**
@@ -260,11 +296,12 @@ final readonly class DebugDump
                 $separator = mb_strpos($pair, '=');
                 $name = $separator === false ? $pair : mb_substr($pair, 0, $separator);
                 $value = $separator === false ? null : mb_substr($pair, $separator + 1);
-                $isReadable = in_array(rawurldecode($name), [...self::READABLE, ...$readable], true);
+                $isCampaign = in_array(rawurldecode($name), self::READABLE, true);
+                $isReadable = $isCampaign || in_array(rawurldecode($name), $readable, true);
                 $pairs[] = (self::isToken($name) ? self::MASK : self::withoutEmails($name)) . match (true) {
                     $value === null => '',
                     ! $isReadable || self::isToken($value) => '=' . self::MASK,
-                    default => '=' . self::withoutEmails($value),
+                    default => '=' . self::readable($value, $isCampaign),
                 };
             }
 
@@ -278,7 +315,22 @@ final readonly class DebugDump
     {
         $decoded = rawurldecode($value);
 
-        return array_any(self::SECRET_SEGMENTS, static fn (string $pattern): bool => preg_match($pattern, $decoded) === 1);
+        return Normalizer::isSensitive($decoded) || preg_match(self::SHORT_TOKEN, $decoded) === 1;
+    }
+
+    /**
+     * A value the extension reads, as it was sent; as the statistics keep it
+     * when they remove something (a phone number, an e-mail address, an id) or
+     * cut it.
+     */
+    private static function readable(string $value, bool $isCampaign): string
+    {
+        $decoded = urldecode($value);
+        $kept = $isCampaign ? Normalizer::campaign($decoded) : Normalizer::searchTerm($decoded) ?? '';
+
+        return str_contains($kept, Normalizer::REDACTED) || str_contains($kept, Normalizer::ID) || mb_strlen($decoded) > self::VALUE_LENGTH
+            ? str_replace(' ', '+', $kept)
+            : self::withoutEmails($value);
     }
 
     /**

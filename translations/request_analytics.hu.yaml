@@ -290,3 +290,4 @@
 'All statistics were deleted.': 'A teljes statisztika törölve.'
 'The statistics of the chosen period were deleted.': 'A kiválasztott időszak statisztikája törölve.'
 'The statistics are being aggregated right now. Try again in a minute.': 'A statisztika összesítése éppen folyamatban van. Próbálja újra egy perc múlva.'
+'A debug dump records every request until %date%. Switch `debug.dump` off once you have what you need.': 'Egy hibakeresési napló %date% időpontig minden kérést rögzít. Kapcsolja ki a `debug.dump` beállítást, amint megvan, amire szüksége van.'

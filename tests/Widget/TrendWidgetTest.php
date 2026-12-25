@@ -15,7 +15,9 @@ use Symfony\Component\Routing\RouteCollection;
 use TomVondracek\RequestAnalytics\Config\RequestAnalyticsConfig;
 use TomVondracek\RequestAnalytics\Controller\AnalyticsController;
 use TomVondracek\RequestAnalytics\Controller\ApiController;
+use TomVondracek\RequestAnalytics\Diagnostics\DebugDump;
 use TomVondracek\RequestAnalytics\Extension;
+use TomVondracek\RequestAnalytics\Tests\Support\Project;
 use TomVondracek\RequestAnalytics\Tests\Support\Translations;
 use TomVondracek\RequestAnalytics\Widget\TrendWidget;
 use Twig\Environment;
@@ -133,6 +135,22 @@ final class TrendWidgetTest extends TestCase
 
         self::assertStringContainsString('Unknown Request Analytics config key(s) &quot;own_host&quot; are ignored', $html);
         self::assertStringContainsString('data-config', $html, 'the chart works anyway');
+    }
+
+    public function testARunningDebugDumpIsShown(): void
+    {
+        $project = new Project();
+        try {
+            $project->configure(['debug' => ['dump' => true, 'until' => '2026-11-20 18:00']]);
+            $dump = new DebugDump($project->configLoader(), $project->siteTime(), $project->dir);
+
+            $html = $this->render(new TrendWidget($project->configLoader()->load(), self::urlGenerator(), debugDump: $dump), locale: 'cs');
+        } finally {
+            $project->remove();
+        }
+
+        self::assertStringContainsString('Ladicí výpis zaznamenává každý požadavek do 2026-11-20 18:00.', $html);
+        self::assertStringContainsString('data-config', $html, 'the chart works as always');
     }
 
     /**

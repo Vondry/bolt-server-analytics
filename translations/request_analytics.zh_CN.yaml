@@ -290,3 +290,4 @@
 'All statistics were deleted.': '已删除全部统计数据。'
 'The statistics of the chosen period were deleted.': '已删除所选时间段的统计数据。'
 'The statistics are being aggregated right now. Try again in a minute.': '统计数据正在汇总中。请一分钟后重试。'
+'A debug dump records every request until %date%. Switch `debug.dump` off once you have what you need.': '调试转储会记录每个请求，直到 %date%。获得所需信息后，请关闭 `debug.dump`。'

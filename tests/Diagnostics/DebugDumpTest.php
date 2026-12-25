@@ -254,11 +254,39 @@ final class DebugDumpTest extends TestCase
         self::assertFalse($this->dump()->cleanUp(), 'a day old');
 
         touch($file, time() - 8 * 86_400);
-        self::assertFalse($this->dump()->cleanUp(), 'still running');
-
-        $this->project->configure([]);
-        self::assertTrue($this->dump()->cleanUp());
+        self::assertTrue($this->dump()->cleanUp(), 'also while the dump is on: a full file is not written any more');
         self::assertFileDoesNotExist($file);
+        self::assertFalse($this->dump()->cleanUp(), 'nothing left');
+    }
+
+    /**
+     * A dump until next year is one that nobody remembers. The statistics go on without it.
+     */
+    public function testUntilIsAtMostAMonthAhead(): void
+    {
+        // The project's clock says 13 November 2026, 10:52 in Prague.
+        $this->dumpUntil('2026-12-14 10:52');
+        self::assertSame('2026-12-14 10:52', $this->dump()->runsUntil()?->format('Y-m-d H:i'));
+        self::assertSame([], $this->dump()->warnings());
+
+        $this->dumpUntil('2026-12-15 10:52');
+        self::assertNull($this->dump()->runsUntil());
+        self::assertSame(['The Request Analytics `debug.until` must be at most 31 days ahead, "2026-12-15 10:52" given: the debug dump is off. Check config/extensions/tomvondracek-requestanalytics.yaml.'], $this->dump()->warnings());
+
+        $this->terminate(Requests::browser(self::SITE . '/program'));
+        self::assertCount(1, $this->writer->hits, 'collected as always');
+        self::assertFileDoesNotExist($this->dump()->file());
+    }
+
+    public function testNothingToTellWithoutADump(): void
+    {
+        $this->project->configure([]);
+        self::assertNull($this->dump()->runsUntil());
+        self::assertSame([], $this->dump()->warnings());
+
+        $this->dumpUntil('2026-11-13 09:00');
+        self::assertNull($this->dump()->runsUntil(), 'over');
+        self::assertSame([], $this->dump()->warnings());
     }
 
     /**
@@ -276,6 +304,12 @@ final class DebugDumpTest extends TestCase
         yield 'names in one word' => ['https://example.com/cb?accessToken=abc&resetToken=x&sessionId=1234&jwt=eyJhbGciOi', 'https://example.com/cb?accessToken=***&resetToken=***&sessionId=***&jwt=***'];
         yield 'any other name' => ['https://example.com/?x=eyJhbGciOi.eyJzdWIiOiIx.SflKxwRJSM&invite=1&q=rock', 'https://example.com/?x=***&invite=***&q=rock'];
         yield 'token in a value that is read' => ['https://example.com/?utm_campaign=aB3dE5fG7hJ9kL1mN3pQ&q=jane%40example.com', 'https://example.com/?utm_campaign=***&q=(redacted)'];
+        yield 'token of lowercase letters' => ['https://example.com/reset/9k3j2h4g5f6d7s8a9q0w1e2r3t', 'https://example.com/reset/***'];
+        yield 'phone numbers in the path' => ['https://example.com/a/+420777123456/777-123-456/777%20123%20456/777123456', 'https://example.com/a/***/***/***/***'];
+        yield 'phone number in a search' => ['https://example.com/?q=777123456+jan', 'https://example.com/?q=(redacted)+jan'];
+        yield 'phone number far behind in a search' => ['https://example.com/?q=' . str_repeat('ab+', 30) . '777123456', 'https://example.com/?q=' . mb_substr(str_repeat('ab+', 30), 0, 64)];
+        yield 'phone number and hash in a campaign' => ['https://example.com/?utm_campaign=jan-777123456&utm_content=uid-5d41402abc4b2a76b9719d911017c592', 'https://example.com/?utm_campaign=jan-(redacted)&utm_content=uid-:id'];
+        yield 'date and case of a campaign stay' => ['https://example.com/?utm_campaign=Sale-2026-11-13&utm_source=IG', 'https://example.com/?utm_campaign=Sale-2026-11-13&utm_source=IG'];
         yield 'token as the name' => ['https://example.com/?aB3dE5fG7hJ9kL1mN3pQ', 'https://example.com/?***'];
         yield 'no fragment' => ['https://example.com/a#secret', 'https://example.com/a'];
         yield 'relative' => ['/a?token=x', '/a?token=***'];
@@ -289,11 +323,16 @@ final class DebugDumpTest extends TestCase
 
     private function dumpOn(): void
     {
+        // In Prague; the project's clock says 10:52 there.
+        $this->dumpUntil('2026-11-13 12:00');
+    }
+
+    private function dumpUntil(string $until): void
+    {
         $this->project->configure([
             'debug' => [
                 'dump' => true,
-                // In Prague; the project's clock says 10:52 there.
-                'until' => '2026-11-13 12:00',
+                'until' => $until,
             ],
         ]);
     }

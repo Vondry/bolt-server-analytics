@@ -256,6 +256,19 @@ final class Normalizer
     }
 
     /**
+     * Whether a path segment is a phone number or a token (a hash, UUID, JWT,
+     * random string) rather than a name: nothing to write down anywhere. A
+     * number of up to 8 digits is an id, which tells nothing about a person.
+     *
+     * @param string $segment decoded
+     */
+    public static function isSensitive(string $segment): bool
+    {
+        return preg_match(self::PHONE_SEGMENT, $segment) === 1
+            || (self::isId($segment) && preg_match('~^\d{1,8}$~D', $segment) !== 1);
+    }
+
+    /**
      * Valid UTF-8 without control characters.
      */
     private static function text(string $value): string
