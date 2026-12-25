@@ -128,6 +128,11 @@ final class DebugDumpTest extends TestCase
             'Sec-Fetch-Mode' => 'cors',
         ]), 200, ClassificationTrace::NOT_DOCUMENT];
         yield 'redirect' => [Requests::browser(self::SITE . '/old'), 301, ClassificationTrace::STATUS];
+        yield 'tab loaded again' => [Requests::browser(self::SITE . '/program', [
+            'User-Agent' => Requests::SAFARI_IPHONE,
+            'Referer' => self::SITE . '/',
+            'Sec-Fetch-Site' => 'cross-site',
+        ]), 200, ClassificationTrace::RESTORED];
         yield 'POST' => [Requests::browser(self::SITE . '/contact', [], Request::METHOD_POST), 200, ClassificationTrace::NOT_GET];
     }
 

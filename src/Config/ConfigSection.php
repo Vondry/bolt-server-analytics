@@ -179,13 +179,15 @@ final class ConfigSection
     }
 
     /**
+     * @param list<string> $default for a missing or empty key; `[]` in the config is an empty list
+     *
      * @return list<string> trimmed, without empty entries and duplicates
      */
-    public function stringList(string $key): array
+    public function stringList(string $key, array $default = []): array
     {
         $value = $this->value($key);
         if ($value === null) {
-            return [];
+            return $default;
         }
 
         if (! is_array($value) || ! array_is_list($value)) {

@@ -4,7 +4,8 @@
 # `bin/console extensions:configure --with-config`; edit it there. Without that
 # file these defaults apply. A value of the wrong type is an error and pauses the
 # collection. An unknown key is reported on the dashboard card and ignored: check
-# the card after a change. A missing or empty value means the default.
+# the card after a change. A missing or empty value means the default; an empty
+# list (`[]`) is one without entries.
 
 # Master switch. `false` collects nothing and hides the dashboard widget.
 enabled: true
@@ -20,7 +21,8 @@ access:
   delete: [ROLE_ADMIN]
 
 # Hosts of this site. A Referer from one of them is internal navigation, not an
-# entry. The host of the request itself always counts as one.
+# entry. The host of the request itself always counts as one, with and without
+# `www.`.
 own_hosts: []
 
 # Other domains that redirect to this site (see "Domain aliases" in the README).
@@ -37,8 +39,10 @@ aliases:
   param: ra_via                  # query marker used in tag mode
 
 # Requests whose path matches one of these regular expressions are ignored. The
-# backend (below Bolt's backend URL) is never counted, wherever it is.
-exclude_paths: ['^/api(/|$)', '^/_', '^/theme/', '^/files/', '^/thumbs/', '\.(css|js|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|txt|xml)$']
+# backend (below Bolt's backend URL) is never counted, wherever it is. Files for
+# machines (json, /.well-known/) are here because scanners ask every site for
+# them, and would fill the list of broken links.
+exclude_paths: ['^/api(/|$)', '^/_', '^/theme/', '^/files/', '^/thumbs/', '/\.well-known/', '\.(css|js|map|json|webmanifest|png|jpe?g|gif|webp|avif|svg|ico|woff2?|txt|xml)$']
 
 # Store ids in paths as `:id` (`/product/12345` is `/product/:id`): segments of
 # 5+ digits, UUIDs and hashes of 16+ hex characters. Keeps the number of
@@ -51,7 +55,15 @@ route_templates: true
 search_params: [searchTerm, q, s, search]
 
 # `false` ignores reloads (`Cache-Control: max-age=0` / `no-cache` on a page).
+# A tab that a phone loads again by itself is never counted.
 count_reloads: true
+
+# Chrome loads the first pages of Google's results in advance. When one is then
+# opened, the site gets no second request, so that visit from Google cannot be
+# counted. `true` asks Chrome not to do it (by answering
+# /.well-known/traffic-advice): all visits from Google are counted, but those
+# pages open a little slower. A change takes up to a day.
+refuse_google_prefetch: false
 
 storage:
   # Where the statistics are stored: always a database of their own, never

@@ -23,9 +23,10 @@ final class RequestAnalyticsConfigTest extends TestCase
         self::assertSame('count', $config->aliasMode);
         self::assertSame(301, $config->aliasRedirectStatus);
         self::assertSame('ra_via', $config->aliasParam);
-        self::assertNull($config->excludePattern);
-        self::assertSame([], $config->searchParams);
+        self::assertTrue($config->isExcluded('/theme/app.css'));
+        self::assertSame(['searchTerm', 'q', 's', 'search'], $config->searchParams);
         self::assertTrue($config->countReloads);
+        self::assertFalse($config->refuseGooglePrefetch, 'pages keep opening fast unless the site decides otherwise');
         self::assertSame('/project/var/request-analytics/spool', $config->spoolDir);
         self::assertSame('/project/var/data/request-analytics.db', $config->storageDatabase, 'a SQLite file of its own');
         self::assertSame(0, $config->rawMaxDays, 'visits are kept until the rollup');
@@ -329,21 +330,48 @@ final class RequestAnalyticsConfigTest extends TestCase
         $shipped = RequestAnalyticsConfig::fromArray(ConfigLoader::parseFiles([ConfigLoader::defaultConfigFile()]), '/project');
         $defaults = RequestAnalyticsConfig::fromArray([], '/project');
 
-        $expected = get_object_vars($defaults);
-        // The shipped file lists what a Bolt site wants to leave out.
-        unset($expected['excludePattern'], $expected['searchParams']);
-        $actual = get_object_vars($shipped);
-        unset($actual['excludePattern'], $actual['searchParams']);
-
-        self::assertSame($expected, $actual);
+        self::assertSame(get_object_vars($defaults), get_object_vars($shipped));
         self::assertSame(['searchTerm', 'q', 's', 'search'], $shipped->searchParams, "Bolt's own search sends searchTerm");
         self::assertTrue($shipped->isExcluded('/api/contents'));
         self::assertFalse($shipped->isExcluded('/apiary'), 'a page whose name starts like a technical path');
         self::assertFalse($shipped->isExcluded('/boltcms-meetup'), 'the backend is kept out by the collector itself, wherever it is');
         self::assertTrue($shipped->isExcluded('/theme/skeleton/css/app.CSS'));
         self::assertTrue($shipped->isExcluded('/robots.txt'));
+        foreach (['/config.json', '/en/asset-manifest.json', '/.vite/manifest.json', '/site.webmanifest', '/.well-known/traffic-advice', '/en/.well-known/openid-configuration'] as $file) {
+            self::assertTrue($shipped->isExcluded($file), $file . ' is for machines');
+        }
+        self::assertFalse($shipped->isExcluded('/blog/json'), 'a page about json');
+        self::assertFalse($shipped->isExcluded('/well-known/'), 'a page');
         self::assertFalse($shipped->isExcluded('/'));
         self::assertFalse($shipped->isExcluded('/pages/about'));
+    }
+
+    /**
+     * A key that is not in the file, or has no value, means its default. An
+     * empty list is a decision: nothing.
+     */
+    public function testMissingListMeansTheDefaultAnEmptyOneNothing(): void
+    {
+        $empty = RequestAnalyticsConfig::fromArray([
+            'exclude_paths' => null,
+            'search_params' => null,
+        ], '/project');
+        self::assertTrue($empty->isExcluded('/thumbs/1/a'));
+        self::assertSame(RequestAnalyticsConfig::SEARCH_PARAMS_DEFAULT, $empty->searchParams);
+
+        $none = RequestAnalyticsConfig::fromArray([
+            'exclude_paths' => [],
+            'search_params' => [],
+        ], '/project');
+        self::assertNull($none->excludePattern);
+        self::assertFalse($none->isExcluded('/thumbs/1/a'));
+        self::assertSame([], $none->searchParams);
+
+        $own = RequestAnalyticsConfig::fromArray([
+            'exclude_paths' => ['^/intern/'],
+        ], '/project');
+        self::assertTrue($own->isExcluded('/intern/a'));
+        self::assertFalse($own->isExcluded('/thumbs/1/a'), 'a list of its own replaces the default');
     }
 
     public function testReadsTheWholeConfig(): void
@@ -361,6 +389,7 @@ final class RequestAnalyticsConfigTest extends TestCase
             'exclude_paths' => ['^/admin', '\.pdf$'],
             'search_params' => ['q'],
             'count_reloads' => false,
+            'refuse_google_prefetch' => true,
             'collector' => [
                 'spool_dir' => '/var/spool/ra/',
                 'ua_cache' => 'none',
@@ -398,6 +427,7 @@ final class RequestAnalyticsConfigTest extends TestCase
         self::assertFalse($config->isExcluded('/pdf'));
         self::assertSame(['q'], $config->searchParams);
         self::assertFalse($config->countReloads);
+        self::assertTrue($config->refuseGooglePrefetch);
         self::assertSame('/var/spool/ra', $config->spoolDir);
         self::assertSame(0, $config->rawMaxDays);
         self::assertSame([], $config->warnings);
@@ -477,7 +507,7 @@ final class RequestAnalyticsConfigTest extends TestCase
 
         self::assertTrue($config->enabled);
         self::assertSame([
-            'Unknown Request Analytics config key(s) "enabeld" are ignored; the known ones are "aliases", "storage", "collector", "aggregation", "widget", "privacy", "debug", "access", "enabled", "own_hosts", "exclude_paths", "route_templates", "search_params", "count_reloads". Check config/extensions/tomvondracek-requestanalytics.yaml.',
+            'Unknown Request Analytics config key(s) "enabeld" are ignored; the known ones are "aliases", "storage", "collector", "aggregation", "widget", "privacy", "debug", "access", "enabled", "own_hosts", "exclude_paths", "route_templates", "search_params", "count_reloads", "refuse_google_prefetch". Check config/extensions/tomvondracek-requestanalytics.yaml.',
             'Unknown Request Analytics config key(s) "aliases.host" are ignored; the known ones in "aliases" are "hosts", "target", "param", "mode", "redirect_status". Check config/extensions/tomvondracek-requestanalytics.yaml.',
         ], $config->warnings);
     }

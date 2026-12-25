@@ -16,7 +16,7 @@ use TomVondracek\RequestAnalytics\Storage\StorageTarget;
  * YAML once and gives the constructor arguments, which ConfigLoader caches;
  * fromValidated() only resolves `%env()%` (never cached) and builds the object.
  *
- * @phpstan-type Arguments array{enabled: bool, ownHosts: list<string>, aliasHosts: list<string>, aliasTarget: ?string, aliasMode: string, aliasRedirectStatus: int, aliasParam: string, excludePattern: ?string, routeTemplates: bool, searchParams: list<string>, countReloads: bool, storageDatabase: string, spoolDir: string, maxSpoolMb: int, aggregationTrigger: string, timeBudgetMs: int, chunkSize: int, visitIntervalMinutes: int, rollupUrl: ?string, rollupToken: ?string, widgetTarget: string, widgetDefaultRange: string, widgetCompare: string, widgetMetric: string, honorGpc: bool, honorDnt: bool, optOutMode: string, reportThresholdK: int, retentionMonths: int, rawMaxDays: int, debugDump: bool, debugUntil: ?string, debugMaxMb: int, viewRoles: non-empty-list<string>, deleteRoles: non-empty-list<string>, warnings: list<string>, publicDir?: ?string, projectDir?: string}
+ * @phpstan-type Arguments array{enabled: bool, ownHosts: list<string>, aliasHosts: list<string>, aliasTarget: ?string, aliasMode: string, aliasRedirectStatus: int, aliasParam: string, excludePattern: ?string, routeTemplates: bool, searchParams: list<string>, countReloads: bool, refuseGooglePrefetch: bool, storageDatabase: string, spoolDir: string, maxSpoolMb: int, aggregationTrigger: string, timeBudgetMs: int, chunkSize: int, visitIntervalMinutes: int, rollupUrl: ?string, rollupToken: ?string, widgetTarget: string, widgetDefaultRange: string, widgetCompare: string, widgetMetric: string, honorGpc: bool, honorDnt: bool, optOutMode: string, reportThresholdK: int, retentionMonths: int, rawMaxDays: int, debugDump: bool, debugUntil: ?string, debugMaxMb: int, viewRoles: non-empty-list<string>, deleteRoles: non-empty-list<string>, warnings: list<string>, publicDir?: ?string, projectDir?: string}
  */
 final readonly class RequestAnalyticsConfig
 {
@@ -58,6 +58,33 @@ final readonly class RequestAnalyticsConfig
      * How often a visit starts a rollup, at most: once an hour.
      */
     public const VISIT_INTERVAL_MINUTES_DEFAULT = 60;
+
+    /**
+     * Paths that are no pages, unless the config lists its own; `[]` excludes
+     * nothing. The shipped config file repeats them, a test compares the two.
+     *
+     * Files for machines (`.json`, `.webmanifest`, `/.well-known/`) are there
+     * because scanners ask for them on every site: `/config.json`,
+     * `/asset-manifest.json`, `/.well-known/openid-configuration`. Then they
+     * follow the language switch of the 404 page to `/en/config.json`, with a
+     * Referer of the site itself: a broken link on one of its pages, as it
+     * seems. On two sites in 30 days they were 51 of the 71 missing pages
+     * that were left without bots, 50 of them with such a Referer.
+     */
+    public const EXCLUDE_PATHS_DEFAULT = [
+        '^/api(/|$)',
+        '^/_',
+        '^/theme/',
+        '^/files/',
+        '^/thumbs/',
+        '/\.well-known/',
+        '\.(css|js|map|json|webmanifest|png|jpe?g|gif|webp|avif|svg|ico|woff2?|txt|xml)$',
+    ];
+
+    /**
+     * Bolt's own search sends `searchTerm`.
+     */
+    public const SEARCH_PARAMS_DEFAULT = ['searchTerm', 'q', 's', 'search'];
 
     /**
      * The secret of the rollup URL (RollupUrlListener): long enough not to be
@@ -119,6 +146,8 @@ final readonly class RequestAnalyticsConfig
         public bool $routeTemplates,
         public array $searchParams,
         public bool $countReloads,
+        /** Ask Chrome not to load pages from Google's results in advance (PrefetchAdviceListener). */
+        public bool $refuseGooglePrefetch,
         /** The SQLite file, or the URL of the database, of the extension's tables (see StorageTarget). */
         public string $storageDatabase,
         public string $spoolDir,
@@ -224,8 +253,9 @@ final readonly class RequestAnalyticsConfig
             'aliasParam' => $aliasParam,
             'excludePattern' => self::excludePattern($root),
             'routeTemplates' => $root->bool('route_templates', true),
-            'searchParams' => $root->stringList('search_params'),
+            'searchParams' => $root->stringList('search_params', self::SEARCH_PARAMS_DEFAULT),
             'countReloads' => $root->bool('count_reloads', true),
+            'refuseGooglePrefetch' => $root->bool('refuse_google_prefetch', false),
             'storageDatabase' => $storageDatabase,
             'spoolDir' => str_replace('%kernel.project_dir%', $projectDir, $collector->string('spool_dir') ?? '%kernel.project_dir%/var/request-analytics/spool'),
             'maxSpoolMb' => $collector->int('max_spool_mb', self::MAX_SPOOL_MB_DEFAULT, 0),
@@ -593,7 +623,7 @@ final readonly class RequestAnalyticsConfig
     private static function excludePattern(ConfigSection $root): ?string
     {
         $patterns = [];
-        foreach ($root->stringList('exclude_paths') as $pattern) {
+        foreach ($root->stringList('exclude_paths', self::EXCLUDE_PATHS_DEFAULT) as $pattern) {
             if (str_contains($pattern, self::REGEX_DELIMITER) || @preg_match(self::REGEX_DELIMITER . $pattern . self::REGEX_DELIMITER, '') === false) {
                 throw $root->invalid('exclude_paths', 'a list of valid regular expressions (without delimiters)', $pattern);
             }

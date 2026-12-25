@@ -94,7 +94,7 @@ access:
   view: [ROLE_ADMIN]             # roles that see the statistics, e.g. [ROLE_ADMIN, ROLE_CHIEF_EDITOR]
   delete: [ROLE_ADMIN]           # roles that may delete them (also need a `view` role)
 
-own_hosts: []                    # public hosts of the site, e.g. [example.com, www.example.com]
+own_hosts: []                    # further public hosts of the site; the requested one counts, with and without www.
 
 aliases:                         # see "Domain aliases"
   hosts: []                      # e.g. [example.org, poster-a2]
@@ -103,10 +103,11 @@ aliases:                         # see "Domain aliases"
   redirect_status: 301           # 301 | 302 | 307 | 308
   param: ra_via                  # query marker in tag mode
 
-exclude_paths: ['^/api(/|$)', '^/_', '^/theme/', '^/files/', '^/thumbs/', '\.(css|js|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|txt|xml)$']
+exclude_paths: ['^/api(/|$)', '^/_', '^/theme/', '^/files/', '^/thumbs/', '/\.well-known/', '\.(css|js|map|json|webmanifest|png|jpe?g|gif|webp|avif|svg|ico|woff2?|txt|xml)$']
 route_templates: true            # /product/12345 is stored as /product/:id (also UUIDs, hashes, tokens)
 search_params: [searchTerm, q, s, search]   # site-search parameters; terms are stored redacted
 count_reloads: true
+refuse_google_prefetch: false    # true: ask Chrome not to load pages from Google's results in advance (see "How it works")
 
 storage:
   database: '%kernel.project_dir%/var/data/request-analytics.db'   # SQLite path or mysql:// / postgresql:// URL
@@ -143,6 +144,7 @@ debug:                           # see "Debugging the collection"
   max_mb: 20                     # the file stops growing at this size
 ```
 
+- A missing key means its default; an empty list (`[]`) is a list without entries.
 - A `tomvondracek-requestanalytics_local.yaml` next to it overrides single values.
 - Relative paths are relative to the project directory. Paths in the public folder are refused.
 - An invalid value is shown on the dashboard card and logged; the collector then pauses until it is fixed. An unknown
@@ -168,15 +170,26 @@ Under PHP-FPM, FrankenPHP or LiteSpeed this happens after the connection is clos
 |---|---|
 | A page opened in a browser (`GET` navigation, status 2xx or 304) | page view with all dimensions |
 | The same with status 404 | broken link: path and where the link was |
-| A bot (bot-like User-Agent, a signed request, or headers that contradict it) | bot request: only the bot family |
+| A bot (see [Bots](#bots)) | bot request: only the bot family |
 | A request to a domain alias | alias hop: alias, path and source |
 
 Not counted: the backend, AJAX and API calls, assets, prefetches, redirects, errors and `exclude_paths`. Visitors who
 send GPC or DNT are counted without device, browser, source or language (or not at all with `opt_out_mode: skip`).
 
-Not seen either: a page the browser had prefetched or prerendered and then shows (it asks the server only once, with
-`Sec-Purpose: prefetch`, which is not counted), and a page restored from the back/forward cache. Sites that use
-speculation rules, or a CDN feature that prefetches links, get fewer page views than a JavaScript counter would show.
+A tab that Safari, or any browser on iOS, loads again by itself is not counted either. Phones drop tabs from memory and
+reload them whenever the browser is opened: on one site, a single forgotten tab made 107 of the 144 views of a page.
+Such a request names a page of the site as Referer, but says it comes from another site. A click in Safari on a link
+that leads back through another site (a login, a payment) looks the same, so it is missed too.
+
+**Pages loaded in advance.** Chrome loads pages before anybody opens them: the first of Google's results, and the
+address you are typing. The site is asked only once, with `Sec-Purpose: prefetch`, whether the page is then opened or
+not. Those requests are not counted, so some visits are missing, on every site. Speculation rules and CDNs that
+prefetch links have the same effect.
+
+For the visits from Google there is a remedy: with `refuse_google_prefetch: true` the extension answers
+`/.well-known/traffic-advice`, where Google's prefetch proxy asks for permission, with a
+[refusal](https://developer.chrome.com/blog/private-prefetch-proxy). All those visits are then counted, but the pages
+open a little slower. A change takes up to a day.
 
 **Aggregate.** The rollup moves spool lines into the database and rolls them into daily aggregate tables, within a
 time budget; a backlog is worked off over several runs. It is safe to stop at any point: no line is ever counted
@@ -186,6 +199,27 @@ It runs when an administrator opens the dashboard, and on visits: at most every 
 request starts one once its page has been sent, like WordPress's WP-Cron. That is only done where the page is out
 before (PHP-FPM, LiteSpeed, FrankenPHP); under Apache mod_php or CGI the visitor would wait for it, so there it is
 cron, the dashboard or the rollup URL. `trigger: cron` keeps every rollup out of web requests.
+
+### Bots
+
+A request is a bot when one of these is true:
+
+1. **It says so.** The User-Agent names a known bot, has a word like `bot`, `crawl` or `monitor`, or isn't a
+   browser's: it names no browser engine (`ContactFormFinder/1.0`), or says `compatible;` as only robots do.
+2. **It is signed** by its agent (Web Bot Auth), or its Client Hints name `HeadlessChrome` (Puppeteer, Playwright).
+3. **It sends what its browser never sends.** One of these is enough, because proxies and privacy tools remove headers
+   but don't add impossible ones:
+   - a Safari or Firefox that accepts `application/signed-exchange`, a feature only Chromium has
+   - a page opened with an `Accept` header without `text/html`
+   - a Referer without a path (`https://www.google.com`); browsers write `https://www.google.com/`. Web views of apps
+     are left out, because apps write it by hand
+4. **Several headers are missing or odd** for a Chrome 90+ (fetch metadata, languages, Client Hints, a platform that
+   doesn't match), or its engine has another version than its User-Agent. Firefox 90+ and Safari 16.4+ need both fetch
+   metadata and languages missing. One missing header alone is never enough.
+
+The rules were checked against every request of two sites in 30 days (November and December 2026, 6,515 requests).
+927 of the 1,551 page views counted until then were bots; none of the 84 views whose pictures were loaded too, as a
+browser does, was among them. `tests/Collector/RealTrafficTest.php` holds the typical requests of both kinds.
 
 ### Rollup URL
 
@@ -345,11 +379,7 @@ the redirect itself:
 - **Opt-out:** GPC and DNT are honoured. A German court has held DNT to be a valid objection under the GDPR
   (LG Berlin, 16 O 420/19): `opt_out_mode: minimal` still counts the page, without anything about the visitor;
   `skip` counts nothing.
-- **Disguised bots:** a client claiming to be Chrome 90+ whose Client Hints or fetch headers contradict its
-  User-Agent is counted as a bot, and so is one claiming to be Firefox 90+ or Safari 16.4+ that sends neither fetch
-  metadata nor languages. One odd header alone never is. A Chromium whose Client Hints name `HeadlessChrome`
-  (Puppeteer, Playwright) is a bot whatever its User-Agent, and so is a request signed by its agent (Web Bot Auth),
-  by operator where it is known.
+- **Bots** are told apart by what they send, never by IP address (see [Bots](#bots)).
 
 ## Limitations
 
@@ -361,7 +391,8 @@ the redirect itself:
 - A bot that imitates every header of a browser is counted as a visitor, and so are AI agents that drive the
   visitor's own browser (Perplexity Comet, Claude in Chrome): to the server they are that browser. Bots are told
   apart by what they send, never by IP address, so a client that calls itself Googlebot is counted as Googlebot.
-- Pages shown from a prefetch, a prerender or the back/forward cache are not counted (see [How it works](#how-it-works)).
+- Pages shown from a prefetch, a prerender or the back/forward cache are not counted, and neither are tabs a phone
+  loads again (see [How it works](#how-it-works)).
 - Numbers are as fresh as the last rollup.
 
 ## Development

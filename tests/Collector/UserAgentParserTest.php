@@ -46,7 +46,20 @@ final class UserAgentParserTest extends TestCase
         yield 'Yandex' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 YaBrowser/24.10.0.0 Safari/537.36', 'desktop', 'yandex', 'windows'];
         yield 'Chrome OS' => ['Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', 'desktop', 'chrome', 'chromeos'];
         yield 'Smart TV' => ['Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36', 'tv', 'other', 'linux'];
-        yield 'something else' => ['Lynx/2.9.0', 'desktop', 'other', 'other'];
+        yield 'Seznam on Android' => ['Mozilla/5.0 (Linux; Android 16; SM-A000B Build/AAAA.000000.000) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/159.0.8154.60 Mobile Safari/537.36 SznProhlizec/21.0.0a', 'mobile', 'seznam', 'android'];
+        yield 'an app on iPhone' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', 'mobile', 'webview', 'ios'];
+        yield 'an app on iPad' => ['Mozilla/5.0 (iPad; CPU OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', 'tablet', 'webview', 'ios'];
+        yield 'the Google app on iPhone' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/340.0.692929618 Mobile/15E148 Safari/604.1', 'mobile', 'webview', 'ios'];
+        // Not "Mobi" of the operator (`FBCR/T-Mobile`): with another one the phone was a desktop.
+        yield 'Facebook on Android, its own part only' => ['[FBAN/FB4A;FBAV/588.0.0.42.55;FBLC/cs_CZ;FBCR/O2 CZ;FBMF/Xiaomi;FBSV/16;]', 'mobile', 'webview', 'android'];
+        yield 'Facebook on iPhone, its own part only' => ['[FBAN/FBIOS;FBAV/588.0.0.42.55;FBLC/cs_CZ;FBCR/O2 CZ;FBSV/18.7;]', 'mobile', 'webview', 'ios'];
+        yield 'Internet Explorer 10' => ['Mozilla/5.0 (compatible; MSIE 10.0; Windows NT 6.2; Trident/6.0)', 'desktop', 'other', 'windows'];
+        yield 'Konqueror' => ['Mozilla/5.0 (compatible; Konqueror/4.5; Linux) KHTML/4.5.4 (like Gecko)', 'desktop', 'other', 'linux'];
+        yield 'Opera Mini' => ['Opera/9.80 (Android; Opera Mini/36.2/119.132; U; en) Presto/2.12.423 Version/12.16', 'tablet', 'opera', 'android'];
+        yield 'Pale Moon' => ['Mozilla/5.0 (X11; Linux x86_64; rv:102.0) Goanna/20240312 PaleMoon/33.0.2', 'desktop', 'other', 'linux'];
+        yield 'text browser' => ['Lynx/2.9.0', 'desktop', 'other', 'other'];
+        yield 'w3m' => ['w3m/0.5.3+git20230121', 'desktop', 'other', 'other'];
+        yield 'ELinks' => ['ELinks/0.13.GIT (textmode; Linux 5.4 x86_64; 80x24-2)', 'desktop', 'other', 'linux'];
     }
 
     #[DataProvider('bots')]
@@ -149,6 +162,19 @@ final class UserAgentParserTest extends TestCase
         yield 'unknown crawler' => ['SomeCrawler/1.0', 'generic'];
         yield 'uptime monitor' => ['Site24x7 monitor', 'generic'];
         yield 'Nutch' => ['Apache Nutch/1.20', 'generic'];
+        yield 'WEDOS OnLine' => ['WEDOS OnLine monitoring; https://www.wedos.online/', 'wedos'];
+        yield 'Meta search index' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 (compatible; meta-webindexer/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler))', 'facebook'];
+        yield 'Meta ads' => ['meta-externalads/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)', 'facebook'];
+
+        // No word of a bot, but no browser either.
+        yield 'a program with a name' => ['ContactFormFinder/1.0', 'generic'];
+        yield 'a program with a comment' => ['sber_uctu/0.1 (sber verejne zverejnenych bankovnich uctu)', 'generic'];
+        yield 'compatible, without a URL' => ['Mozilla/5.0 (compatible; Qvmlxtrw/1.0)', 'generic'];
+        yield 'compatible, with the engine of a browser' => ['Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Acme/1.0) Chrome/130.0.0.0 Safari/537.36', 'generic'];
+        yield 'a system without a browser' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'generic'];
+        yield 'a Chrome without its engine' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36', 'generic'];
+        yield 'only "Mozilla/5.0"' => ['Mozilla/5.0', 'generic'];
+        yield 'one word' => ['android', 'generic'];
         yield 'contact URL' => ['Mozilla/5.0 (compatible; Acme/1.0; +https://acme.example/about)', 'generic'];
     }
 
@@ -205,6 +231,36 @@ final class UserAgentParserTest extends TestCase
         yield 'Android WebView' => ['Mozilla/5.0 (Linux; Android 13; Pixel 7; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/115.0.5790.166 Mobile Safari/537.36', false];
     }
 
+    /**
+     * Who can be held to what only Chromium sends, and who may write headers
+     * by hand.
+     */
+    #[DataProvider('engines')]
+    public function testWhatTheBrowserIsBuiltOn(string $userAgent, bool $neverChromium, bool $inApp): void
+    {
+        $info = $this->parser->parse($userAgent);
+
+        self::assertSame([$neverChromium, $inApp], [$info->neverChromium, $info->inApp]);
+    }
+
+    /**
+     * @return iterable<string, array{string, bool, bool}>
+     */
+    public static function engines(): iterable
+    {
+        yield 'Safari' => [Requests::SAFARI_IPHONE, true, false];
+        yield 'Firefox' => [Requests::FIREFOX_LINUX, true, false];
+        yield 'Chrome' => [Requests::CHROME, false, false];
+        // In the EU, Apple allows them an engine of their own.
+        yield 'Chrome on iOS' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.6723.90 Mobile/15E148 Safari/604.1', false, false];
+        yield 'Firefox on iOS' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15', false, false];
+        yield 'Edge on iOS' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/130.0.2849.80 Mobile/15E148 Safari/604.1', false, false];
+        yield 'an app on iOS' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', false, true];
+        yield 'an app on Android' => ['Mozilla/5.0 (Linux; Android 13; Pixel 7; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/115.0.5790.166 Mobile Safari/537.36', false, true];
+        yield 'an app on Android without "wv"' => ['Mozilla/5.0 (Linux; Android 15; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/159.0.8154.104 Mobile Safari/537.36', false, true];
+        yield 'Facebook alone' => ['[FBAN/FB4A;FBAV/588.0.0.42.55;]', false, true];
+    }
+
     public function testChromiumMajorVersion(): void
     {
         self::assertSame(130, $this->parser->parse(Requests::CHROME)->chromiumMajor);
@@ -255,6 +311,11 @@ final class UserAgentParserTest extends TestCase
         yield 'Brave' => ['"Brave";v="130", "Chromium";v="130", "Not_A Brand";v="24"', 'brave'];
         yield 'Chromium only' => ['"Chromium";v="130", "Not A;Brand";v="99"', 'chromium'];
         yield 'GREASE with escapes' => ['"Not\\"A\\\\Brand";v="8", "Opera";v="115", "Chromium";v="130"', 'opera'];
+        yield 'web view of an app' => ['"Android WebView";v="159", "Not/A)Brand";v="8", "Chromium";v="159"', 'webview'];
+        yield 'web view, engine first' => ['"Chromium";v="158", "Not.A/Brand";v="24", "Android WebView";v="158"', 'webview'];
+        yield 'browser built on the web view, named last' => ['"Android WebView";v="159", "Not/A)Brand";v="8", "Chromium";v="159", "SznProhlizec";v="21.0.0"', 'seznam'];
+        yield 'browser built on the web view, named first' => ['"SznProhlizec";v="21.0.0", "Chromium";v="158", "Not.A/Brand";v="24", "Android WebView";v="158"', 'seznam'];
+        yield 'unknown brand built on the web view' => ['"Android WebView";v="159", "Some New Browser";v="1", "Chromium";v="159"', 'other'];
         yield 'unknown brand' => ['"Chromium";v="130", "Some New Browser";v="1"', 'other'];
         yield 'only GREASE' => ['"Not A;Brand";v="99"', 'chrome'];
     }

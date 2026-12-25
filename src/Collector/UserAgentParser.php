@@ -24,6 +24,7 @@ final class UserAgentParser
     public const OS_IOS = 'ios';
     public const OS_LINUX = 'linux';
     public const BOT_GENERIC = 'generic';
+    public const BROWSER_WEBVIEW = 'webview';
 
     /**
      * Words of a User-Agent that admits to being automated, for the bots no
@@ -100,7 +101,7 @@ final class UserAgentParser
         'ccbot' => 'ccbot',
 
         // Link previews, monitoring, scripts.
-        'facebook' => 'facebookexternalhit|facebookbot|meta-externalagent',
+        'facebook' => 'facebookexternalhit|facebookbot|meta-(?:externalagent|externalads|externalfetcher|webindexer)',
         'twitterbot' => 'twitterbot',
         'linkedinbot' => 'linkedinbot',
         'pinterestbot' => 'pinterestbot|pinterest/0\.',
@@ -108,6 +109,9 @@ final class UserAgentParser
         'telegrambot' => 'telegrambot',
         'discordbot' => 'discordbot',
         'uptimerobot' => 'uptimerobot',
+        // An uptime monitor of a Czech hosting: a check about every half hour
+        // is two of three bot requests of a small site, so not "unknown".
+        'wedos' => 'wedos online',
         'lighthouse' => 'lighthouse|pagespeed',
         'headless' => 'headless',
         'curl' => '^curl/',
@@ -128,9 +132,43 @@ final class UserAgentParser
      */
     private const IMITATION = '(?<!like |with |following |fake-|like a )';
 
+    /**
+     * Every browser names its engine. A User-Agent without one is a program,
+     * whatever it calls itself: a list of words (BOT_PATTERN) never knows the
+     * next `ContactFormFinder/1.0`, `domain-miner/0.1` or `Acme site-check`.
+     * On two sites in 30 days, such programs were counted as 52 page views,
+     * and none of them loaded a picture of the page.
+     */
+    private const ENGINE_PATTERN = '~AppleWebKit/|Gecko/|KHTML/|Trident/|MSIE |Presto/|Goanna/|Servo/|Ladybird/~';
+
+    /**
+     * `(compatible; Name/1.0)` is how robots introduce themselves. Of the
+     * browsers only Internet Explorer and Konqueror did so.
+     */
+    private const COMPATIBLE_PATTERN = '~compatible;(?!.*(?:MSIE |Konqueror/))~i';
+
+    /**
+     * Browsers that name no engine: text browsers and other small ones, and
+     * the Facebook app, which at times sends only its own part.
+     */
+    private const ENGINELESS_BROWSER_PATTERN = '~^(?:Lynx|w3m|E?Links|Dillo|NetSurf)\b|^\[FB(?:AN|_IAB)/~';
+
+    /**
+     * The web view of an app on Android (`; wv`, or `Version/4.0` in front of
+     * Chrome), and the apps of Meta on any system.
+     */
+    private const IN_APP_PATTERN = '~; wv\)|Version/4\.0 Chrome/|FBA[NV]/|FB_IAB/|Instagram ~';
+
+    /**
+     * The web view of an app on iOS: WebKit without the `Version/` of Safari.
+     * Chrome, Firefox and Edge on iOS are found by their names before. So is
+     * the Facebook app that names no engine.
+     */
+    private const WEB_VIEW_PATTERN = '~^(?=.*(?:iPhone|iPad|iPod))(?=.*AppleWebKit/)(?!.*Version/)|^\[FB(?:AN|_IAB)/~';
+
     private const DEVICE_TV_PATTERN = '~SmartTV|SMART-TV|Tizen|Web0S|AppleTV|CrKey|BRAVIA|HbbTV~i';
     private const DEVICE_TABLET_PATTERN = '~iPad|Tablet|PlayBook|Silk|(Android(?!.*Mobile))~i';
-    private const DEVICE_MOBILE_PATTERN = '~Mobi|iPhone|iPod|Android.*Mobile|Windows Phone~i';
+    private const DEVICE_MOBILE_PATTERN = '~Mobi|iPhone|iPod|Android.*Mobile|Windows Phone|FB4A|FBIOS~i';
 
     /**
      * Checked in this order.
@@ -140,18 +178,20 @@ final class UserAgentParser
         'opera' => '~OPR/|Opera~',
         'samsung' => '~SamsungBrowser/~',
         'yandex' => '~YaBrowser/~',
+        'seznam' => '~SznProhlizec/~',
         'firefox' => '~Firefox/|FxiOS/~',
         'chrome' => '~CriOS/|Chrome/~',
         'safari' => '~Version/.*Safari/~',
     ];
 
     /**
-     * Checked in this order.
+     * Checked in this order. `FB4A` and `FBIOS`: the Facebook app for Android
+     * and iOS, when it sends only its own part of the User-Agent.
      */
     private const OPERATING_SYSTEMS = [
         'windows' => '~Windows~',
-        'android' => '~Android~',
-        'ios' => '~iPhone|iPad|iPod~',
+        'android' => '~Android|FB4A~',
+        'ios' => '~iPhone|iPad|iPod|FBIOS~',
         'macos' => '~Mac OS X|Macintosh~',
         'chromeos' => '~CrOS~',
         'linux' => '~Linux~',
@@ -168,12 +208,21 @@ final class UserAgentParser
         'samsung internet' => 'samsung',
         'yandex' => 'yandex',
         'yabrowser' => 'yandex',
+        'sznprohlizec' => 'seznam',
         'brave' => 'brave',
         'vivaldi' => 'vivaldi',
         'duckduckgo' => 'duckduckgo',
-        'android webview' => 'webview',
-        'chromium' => 'chromium',
+        self::BRAND_WEBVIEW => self::BROWSER_WEBVIEW,
+        self::BRAND_ENGINE => 'chromium',
     ];
+
+    /**
+     * Brands that say what a browser is built on. A browser with a name of
+     * its own sends them too.
+     */
+    private const BRAND_ENGINE = 'chromium';
+
+    private const BRAND_WEBVIEW = 'android webview';
 
     /**
      * Values of `Sec-CH-UA-Platform`, lowercase.
@@ -225,23 +274,22 @@ final class UserAgentParser
     }
 
     /**
-     * The first brand of `Sec-CH-UA` that is not a GREASE entry, `Chromium` only
-     * when it is the only one; the User-Agent string without the header.
+     * The most specific brand of `Sec-CH-UA`; the User-Agent string without
+     * the header. Browsers send their brands in random order: the one of
+     * Seznam sends `"Android WebView", "Chromium", "SznProhlizec"`, so the
+     * first brand would make it a web view on one day and Seznam on another.
      */
     public function browser(UserAgentInfo $info, ?string $secChUa): string
     {
-        $brands = self::brands($secChUa);
+        $brands = array_keys(self::brands($secChUa));
         if ($brands === []) {
             return $info->browser;
         }
 
-        foreach (array_keys($brands) as $brand) {
-            if ($brand !== 'chromium') {
-                return self::BRANDS[$brand] ?? self::OTHER;
-            }
-        }
+        $brand = array_values(array_diff($brands, [self::BRAND_ENGINE, self::BRAND_WEBVIEW]))[0]
+            ?? (in_array(self::BRAND_WEBVIEW, $brands, true) ? self::BRAND_WEBVIEW : self::BRAND_ENGINE);
 
-        return 'chromium';
+        return self::BRANDS[$brand] ?? self::OTHER;
     }
 
     /**
@@ -298,15 +346,20 @@ final class UserAgentParser
 
     private static function classify(string $userAgent): UserAgentInfo
     {
-        $browser = self::first(self::BROWSERS, $userAgent) ?? self::OTHER;
+        $browser = self::first(self::BROWSERS, $userAgent)
+            ?? (preg_match(self::WEB_VIEW_PATTERN, $userAgent) === 1 ? self::BROWSER_WEBVIEW : self::OTHER);
+        $chromiumMajor = preg_match('~(?:Chrome|CriOS)/(\d+)~', $userAgent, $matches) === 1 ? (int) $matches[1] : null;
 
         return new UserAgentInfo(
             self::deviceOf($userAgent),
             $browser,
             self::first(self::OPERATING_SYSTEMS, $userAgent) ?? self::OTHER,
             self::botOf($userAgent),
-            preg_match('~(?:Chrome|CriOS)/(\d+)~', $userAgent, $matches) === 1 ? (int) $matches[1] : null,
+            $chromiumMajor,
             self::sendsFetchMetadata($browser, $userAgent),
+            // Not Firefox on iOS: Apple allows other engines there in the EU.
+            $chromiumMajor === null && ($browser === 'safari' || ($browser === 'firefox' && ! str_contains($userAgent, 'FxiOS/'))),
+            $browser === self::BROWSER_WEBVIEW || preg_match(self::IN_APP_PATTERN, $userAgent) === 1,
         );
     }
 
@@ -338,7 +391,16 @@ final class UserAgentParser
             }
         }
 
-        return preg_match(self::BOT_PATTERN, $userAgent) === 1 ? self::BOT_GENERIC : null;
+        return preg_match(self::BOT_PATTERN, $userAgent) === 1 || ! self::isBrowser($userAgent) ? self::BOT_GENERIC : null;
+    }
+
+    /**
+     * Whether the string has the form of a browser's.
+     */
+    private static function isBrowser(string $userAgent): bool
+    {
+        return preg_match(self::ENGINELESS_BROWSER_PATTERN, $userAgent) === 1
+            || (preg_match(self::ENGINE_PATTERN, $userAgent) === 1 && preg_match(self::COMPATIBLE_PATTERN, $userAgent) !== 1);
     }
 
     private static function deviceOf(string $userAgent): string

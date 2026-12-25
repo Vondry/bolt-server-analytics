@@ -93,6 +93,7 @@ final readonly class TrafficReport
         'telegrambot' => self::CATEGORY_PREVIEW,
         'discordbot' => self::CATEGORY_PREVIEW,
         'uptimerobot' => self::CATEGORY_MONITORING,
+        'wedos' => self::CATEGORY_MONITORING,
         'lighthouse' => self::CATEGORY_MONITORING,
         'headless' => self::CATEGORY_SCRIPTS,
         'curl' => self::CATEGORY_SCRIPTS,
