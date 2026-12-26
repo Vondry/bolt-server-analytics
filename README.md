@@ -419,7 +419,7 @@ RA_TEST_DATABASE_URL='mysql://root:ra@127.0.0.1:13306/ra?serverVersion=8.4' vend
 
 The security tests (`tests/Security/`) push the payloads of `tests/Support/Payloads.php` (XSS, template and SQL
 injection, CRLF, path traversal, Unicode tricks, …) through every input the extension reads. CI runs everything on PHP
-8.2 to 8.5 and against MySQL 8.4, MariaDB 11.4 and PostgreSQL 16, with at least 95 % line coverage.
+8.2 to 8.6 and against MySQL 8.4, MariaDB 11.4 and PostgreSQL 16, with at least 95 % line coverage.
 
 To try a local checkout in a Bolt project:
 
