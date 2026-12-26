@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-26
+
+### Changed
+
+- Requires `doctrine/orm` 3.8 (was 3.5) and `knplabs/knp-menu` 3.8 (was 3.1) or newer. If your site
+  has older ones, update with `-W`, otherwise Composer keeps the extension at its current version.
+- On Symfony 7, the current patch releases of `symfony/http-foundation`, `symfony/intl`,
+  `symfony/routing`, `symfony/security-core` and `symfony/security-http` are required.
+- The queries no longer use what Doctrine ORM 3.8 deprecates. This needs `symfony/polyfill-php86`,
+  which Composer installs.
+
+### Development
+
+- Tested on PHP 8.6 too, also with MySQL, MariaDB and PostgreSQL.
+- Development dependencies updated: PHPStan 2.4.1 and ECS 13.3.28.
+
 ## [1.4.1] - 2026-12-25
 
 ### Security
@@ -244,7 +260,8 @@ If your config file lists `exclude_paths`, add `'/\.well-known/'` and the extens
 - Translations into every language of Bolt's backend, plus Portuguese and
   Romanian.
 
-[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/Vondry/bolt-server-analytics/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/Vondry/bolt-server-analytics/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Vondry/bolt-server-analytics/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Vondry/bolt-server-analytics/compare/v1.2.6...v1.3.0
