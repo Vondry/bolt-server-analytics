@@ -7,6 +7,7 @@ namespace TomVondracek\RequestAnalytics\Report;
 use Bolt\Entity\Content;
 use Bolt\Enum\Statuses;
 use Doctrine\ORM\EntityManagerInterface;
+use SortDirection;
 
 /**
  * The published records of the site, loaded in batches that are forgotten
@@ -37,7 +38,7 @@ class PublishedRecords
             ->andWhere('c.status = :status')
             ->setParameter('contentType', $contentType)
             ->setParameter('status', Statuses::PUBLISHED)
-            ->orderBy('c.id', 'DESC')
+            ->orderBy('c.id', SortDirection::Descending)
             ->setMaxResults($limit)
             ->getQuery()
             ->getSingleColumnResult();
@@ -55,7 +56,7 @@ class PublishedRecords
                 ->leftJoin('f.translations', 't')
                 ->where('c.id IN (:ids)')
                 ->setParameter('ids', $batch)
-                ->orderBy('c.id', 'DESC')
+                ->orderBy('c.id', SortDirection::Descending)
                 ->getQuery()
                 ->getResult();
 
