@@ -51,7 +51,7 @@ use Twig\Loader\ArrayLoader;
 final readonly class ExtensionContainer
 {
     private const ENTRY_POINTS = [AnalyticsMenu::class, AnalyticsController::class, ApiController::class];
-    private const NAMESPACE = 'TomVondracek\\RequestAnalytics\\';
+    private const CODE_NAMESPACE = 'TomVondracek\\RequestAnalytics\\';
 
     private ContainerBuilder $container;
 
@@ -83,7 +83,7 @@ final readonly class ExtensionContainer
         $src = dirname(__DIR__, 2) . '/src';
         (new PhpFileLoader($container, new FileLocator($src)))->registerClasses(
             (new Definition())->setAutowired(true)->setAutoconfigured(true),
-            self::NAMESPACE,
+            self::CODE_NAMESPACE,
             $src . '/*',
             $src . '/{Entity,Exception}',
         );
