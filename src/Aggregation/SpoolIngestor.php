@@ -25,7 +25,9 @@ use TomVondracek\RequestAnalytics\Writer\SpoolHitWriter;
  * their own spool into the same database meanwhile.
  *
  * Files claimed by an earlier run come first, then new ones, oldest first; a
- * run stops at the first file it does not finish.
+ * run stops at the first file it does not finish, or at the number of rows it
+ * may move: what the rollup cannot count yet stays in the spool, whose size is
+ * limited (`collector.max_spool_mb`).
  */
 final readonly class SpoolIngestor
 {
@@ -60,10 +62,11 @@ final readonly class SpoolIngestor
 
     /**
      * @param int|float $deadline `hrtime(true)` after which no further batch is started (at least one batch runs)
+     * @param int $maxRows rows to move at most; the next call goes on where this one stopped
      *
      * @return int number of rows moved
      */
-    public function ingest(int|float $deadline): int
+    public function ingest(int|float $deadline, int $maxRows = PHP_INT_MAX): int
     {
         $files = $this->files();
         if ($files === []) {
@@ -79,10 +82,10 @@ final readonly class SpoolIngestor
             }
 
             $offset = str_ends_with($file, self::CLAIMED) ? $this->state->spoolOffset(basename($claimed)) : 0;
-            [$rows, $finished] = $this->ingestFile($claimed, $offset, $deadline);
+            [$rows, $finished] = $this->ingestFile($claimed, $offset, $deadline, $maxRows - $ingested);
             $ingested += $rows;
 
-            if (! $finished || hrtime(true) >= $deadline) {
+            if (! $finished || $ingested >= $maxRows || hrtime(true) >= $deadline) {
                 break;
             }
         }
@@ -240,7 +243,7 @@ final readonly class SpoolIngestor
     /**
      * @return array{int, bool} rows moved, and whether the file is done (and deleted)
      */
-    private function ingestFile(string $file, int $offset, int|float $deadline): array
+    private function ingestFile(string $file, int $offset, int|float $deadline, int $maxRows): array
     {
         $handle = @fopen($file, 'r');
         if ($handle === false) {
@@ -262,7 +265,8 @@ final readonly class SpoolIngestor
 
             do {
                 $batch = [];
-                while (count($batch) < self::ROWS_PER_TRANSACTION && ($line = fgets($handle)) !== false) {
+                $size = min(self::ROWS_PER_TRANSACTION, $maxRows - $ingested);
+                while (count($batch) < $size && ($line = fgets($handle)) !== false) {
                     $row = json_decode($line, true);
                     $hit = is_array($row) ? Hit::fromRow($row) : null;
                     if ($hit instanceof Hit) {
@@ -276,7 +280,7 @@ final readonly class SpoolIngestor
                 // Nobody appends to a claimed file while it is locked here.
                 $stat = fstat($handle);
                 $finished = $stat === false || $position >= $stat['size'];
-            } while (! $finished && hrtime(true) < $deadline);
+            } while (! $finished && $ingested < $maxRows && hrtime(true) < $deadline);
 
             // Deleted while still locked: a collector that gets the lock next
             // finds the file gone and writes to a new one (see SpoolHitWriter).

@@ -251,6 +251,166 @@ final class RollupServiceTest extends TestCase
         self::assertSame([], glob($this->pipeline->project->spoolDir() . '/*'));
     }
 
+    /**
+     * More visits than a rollup can count: what it cannot count stays in the spool. Rows it only
+     * moved would pile up in the database, with every rollup more of them, where no limit applies.
+     */
+    public function testRollupMovesOnlyWhatItCounts(): void
+    {
+        $this->pipeline->project->configure([
+            'aggregation' => [
+                'chunk_size' => 500,
+                'time_budget_ms' => 0,
+            ],
+        ]);
+        $this->spoolFile('2026111310.ndjson', 3000);
+        $tables = $this->pipeline->database->tables;
+
+        for ($run = 1; $run <= 3; ++$run) {
+            $result = $this->pipeline->rollupService()
+                ->rollup();
+
+            self::assertSame(0, $this->pipeline->database->count($tables->hit()), 'raw rows left in the database by run ' . $run);
+            self::assertSame(500, $result->processed);
+        }
+
+        $rest = $this->pipeline->rollupService()
+            ->rollup(60_000);
+        self::assertSame([1500, 0], [$rest->processed, $rest->pending], 'with time, the whole spool');
+        self::assertSame([3000], array_column($this->rows($tables->daily()), 'pageviews'), 'every line exactly once');
+        self::assertSame([], glob($this->pipeline->project->spoolDir() . '/*'));
+    }
+
+    /**
+     * `max_spool_mb` is what keeps a flood from filling the disk: it has to see the backlog.
+     */
+    public function testSpoolLimitHoldsWhileTheRollupFallsBehind(): void
+    {
+        $this->pipeline->project->configure([
+            'collector' => [
+                'max_spool_mb' => 1,
+            ],
+            'aggregation' => [
+                'chunk_size' => 500,
+                'time_budget_ms' => 0,
+            ],
+        ]);
+        $this->spoolFile('2026111310.ndjson', 3000);
+        self::assertGreaterThan(1024 * 1024, filesize($this->pipeline->project->spoolDir() . '/2026111310.ndjson'));
+
+        for ($run = 1; $run <= 3; ++$run) {
+            $this->pipeline->rollupService()
+                ->rollup();
+        }
+
+        $refusal = '';
+        try {
+            $this->pipeline->spoolWriter()
+                ->write(new Hit('2026-11-13', 11, Hit::KIND_PAGEVIEW, '/later'));
+        } catch (RuntimeException $exception) {
+            $refusal = $exception->getMessage();
+        }
+
+        self::assertStringContainsString('collector.max_spool_mb', $refusal, 'The collector goes on, though the rollup has not counted what is there.');
+    }
+
+    /**
+     * What an earlier run (or an earlier version) left in the database is counted before more is moved.
+     */
+    public function testRawRowsThatWaitComeBeforeTheSpool(): void
+    {
+        $this->pipeline->project->configure([
+            'aggregation' => [
+                'chunk_size' => 4,
+                'time_budget_ms' => 0,
+            ],
+        ]);
+        for ($index = 1; $index <= 6; ++$index) {
+            $this->write(new Hit('2026-11-12', 10, Hit::KIND_PAGEVIEW, '/waiting-' . $index));
+        }
+        $this->spoolFile('2026111310.ndjson', 5);
+        $raw = fn (): int => $this->pipeline->database->count($this->pipeline->database->tables->hit());
+
+        $this->pipeline->rollupService()
+            ->rollup();
+        self::assertSame(2, $raw());
+        $this->pipeline->rollupService()
+            ->rollup();
+        self::assertSame(0, $raw());
+        self::assertSame(5, $this->pipeline->spoolIngestor()->pending(), 'their turn is next');
+
+        $this->pipeline->rollupService()
+            ->rollup(60_000);
+        self::assertSame([6, 5], array_column($this->rows($this->pipeline->database->tables->daily(), 'day'), 'pageviews'));
+    }
+
+    /**
+     * The process can end after any statement. What was moved is counted by the next run, what was
+     * not moved is still in the spool, and nothing is there twice.
+     */
+    public function testEveryHitIsCountedOnceWhereverARollupStops(): void
+    {
+        $this->pipeline->project->configure([
+            'aggregation' => [
+                'chunk_size' => 3,
+            ],
+        ]);
+        $this->pipeline->rollupService()
+            ->rollup();
+        $database = $this->pipeline->database;
+        $rounds = 0;
+
+        do {
+            ++$rounds;
+            $this->spoolFile('2026111309.ndjson', 2, "no hit\n");
+            $this->spoolFile('2026111310.ndjson', 5, "no hit\n");
+            $statements = 0;
+            $stopped = false;
+            $database->log->after('~~', static function () use (&$statements, &$stopped, $rounds): void {
+                if (++$statements === $rounds) {
+                    $stopped = true;
+
+                    throw new RuntimeException('The process ended.');
+                }
+            });
+
+            try {
+                $this->pipeline->rollupService()
+                    ->rollup(60_000);
+            } catch (RuntimeException $exception) {
+                self::assertSame('The process ended.', $exception->getMessage());
+            }
+
+            $database->log->clear();
+            $this->pipeline->rollupService()
+                ->rollup(60_000);
+
+            self::assertSame([7 * $rounds], array_column($this->rows($database->tables->daily()), 'pageviews'), 'stopped after statement ' . $rounds);
+            self::assertSame(0, $database->count($database->tables->hit()));
+            self::assertSame([], glob($this->pipeline->project->spoolDir() . '/*'));
+        } while ($stopped);
+
+        self::assertGreaterThan(50, $rounds, 'over several chunks');
+    }
+
+    /**
+     * No hit in the spool, no time left, or both: the rollup ends, and what is broken is gone.
+     */
+    public function testSpoolWithoutAnyHitEndsTheRollup(): void
+    {
+        foreach ([0, 60_000] as $budgetMs) {
+            $this->spoolFile('2026111309.ndjson', 0, str_repeat("no hit\n", 1500));
+            $this->spoolFile('2026111310.ndjson', 0);
+
+            for ($run = 1; $run <= 2; ++$run) {
+                self::assertSame(0, $this->pipeline->rollupService()->rollup($budgetMs)->processed);
+            }
+
+            self::assertSame([], glob($this->pipeline->project->spoolDir() . '/*'));
+            self::assertSame([], $this->rows($this->pipeline->database->tables->daily()));
+        }
+    }
+
     public function testNothingToDo(): void
     {
         $result = $this->pipeline->rollupService()
@@ -361,13 +521,40 @@ final class RollupServiceTest extends TestCase
         $left = fn (): array => [$this->pipeline->database->count($tables->notFound()), $this->pipeline->database->count($tables->pages()), $this->pipeline->state()->lastPurgeDay()];
 
         $service->rollup();
-        self::assertSame([6, 1, null], $left(), 'the newest day');
+        self::assertSame([10, 0, null], $left(), 'the retention');
         $service->rollup();
-        self::assertSame([2, 1, null], $left(), 'the day before');
+        self::assertSame([6, 0, null], $left(), 'the newest day');
         $service->rollup();
-        self::assertSame([2, 0, null], $left(), 'the retention');
+        self::assertSame([2, 0, null], $left(), 'the day before');
         $service->rollup();
         self::assertSame([2, 0, '2026-11-13'], $left(), 'nothing was left to do');
+    }
+
+    /**
+     * To cap a flooded day can take longer than PHP lets a request run. Deleting what is too old must
+     * not wait for it.
+     */
+    public function testRetentionRunsAlsoWhenAFloodedDayCannotBeCapped(): void
+    {
+        for ($index = 1; $index <= 5; ++$index) {
+            $this->pipeline->notFound('2026-11-12', '/random-' . $index, 1);
+        }
+        $this->pipeline->pages('2020-01-01', '/old', 1);
+        $this->pipeline->database->log->after('~^DELETE FROM bolt_ra_not_found WHERE day = ~', static function (): never {
+            throw new RuntimeException('Maximum execution time exceeded.');
+        });
+
+        $end = '';
+        try {
+            $this->pipeline->rollupService($this->pipeline->dailyCap(3))
+                ->rollup();
+        } catch (RuntimeException $exception) {
+            $end = $exception->getMessage();
+        }
+
+        self::assertSame('Maximum execution time exceeded.', $end);
+        self::assertSame(5, $this->pipeline->database->count($this->pipeline->database->tables->notFound()), 'all or nothing');
+        self::assertSame([], $this->rows($this->pipeline->database->tables->pages()), 'older than the retention');
     }
 
     /**
@@ -654,6 +841,26 @@ final class RollupServiceTest extends TestCase
                 'id' => $id,
             ] + $hit->toRow(), Hit::TYPES);
         };
+    }
+
+    /**
+     * Page views of 13 November, as the collector leaves them.
+     *
+     * @param string $before lines in front of them
+     */
+    private function spoolFile(string $name, int $hits, string $before = ''): void
+    {
+        $lines = $before;
+        for ($index = 1; $index <= $hits; ++$index) {
+            $hit = new Hit('2026-11-13', 10, Hit::KIND_PAGEVIEW, '/' . str_repeat('long-', 40) . $index);
+            $lines .= json_encode($hit->toRow(), JSON_THROW_ON_ERROR) . "\n";
+        }
+
+        $directory = $this->pipeline->project->spoolDir();
+        if (! is_dir($directory)) {
+            mkdir($directory, 0o777, true);
+        }
+        file_put_contents($directory . '/' . $name, $lines);
     }
 
     private function write(Hit ...$hits): void

@@ -88,8 +88,7 @@ final readonly class RollupService
             // The raw rows it deletes hold the most detail: not left in the file.
             AnalyticsDatabase::secureDelete($this->database->connection());
             $this->state->ensure();
-            $this->spoolIngestor->ingest($deadline);
-            $processed = $this->aggregate($config, $deadline);
+            $processed = $this->count($config, $deadline);
             $this->purge($config, $deadline);
         } finally {
             $lock->release();
@@ -135,6 +134,37 @@ final readonly class RollupService
         }
     }
 
+    /**
+     * Moves the spool into the database and counts it, a chunk at a time, until
+     * it is empty or the time is up.
+     *
+     * Raw rows that wait come first, and no more are moved than the next chunk
+     * counts. Else a rollup that runs out of time leaves more of them than it
+     * found, each time, and `ra_hit` grows where no limit applies. The backlog
+     * belongs in the spool, which has one (`collector.max_spool_mb`).
+     *
+     * @return int raw rows counted
+     */
+    private function count(RequestAnalyticsConfig $config, int|float $deadline): int
+    {
+        // Left by a run that stopped after moving them, or of another server.
+        $processed = $this->aggregate($config, $deadline);
+        if ($processed > 0 && hrtime(true) >= $deadline) {
+            return $processed;
+        }
+
+        do {
+            $moved = $this->spoolIngestor->ingest($deadline, $config->chunkSize);
+            if ($moved > 0) {
+                $processed += $this->aggregate($config, $deadline);
+            }
+            // Fewer than asked for: the end of the spool. Visits that arrive
+            // from now on wait for the next run, so the loop ends.
+        } while ($moved >= $config->chunkSize && hrtime(true) < $deadline);
+
+        return $processed;
+    }
+
     private function aggregate(RequestAnalyticsConfig $config, int|float $deadline): int
     {
         $hitTable = $this->tables->hit();
@@ -173,6 +203,7 @@ final readonly class RollupService
             }
 
             $processed += $deleted;
+            $this->capGrowingDays($deadline);
         } while (hrtime(true) < $deadline);
 
         return $processed;
@@ -247,11 +278,25 @@ final readonly class RollupService
     }
 
     /**
-     * Once a day, within the time budget: adds up the rows a flood of made-up
-     * values added (DailyCap), and deletes detailed aggregates older than
-     * `privacy.retention_months` (the daily totals stay: the trend compares
-     * up to three years). Also forgets positions of spool files that were left
-     * behind.
+     * After every chunk: a day that a flood fills is added up while that takes
+     * well below a second. With a million rows it takes longer than PHP lets
+     * many a request run, and would never end.
+     */
+    private function capGrowingDays(int|float $deadline): void
+    {
+        foreach ($this->dailyCap->stepsOfGrowingDays($this->siteTime->now()->format('Y-m-d')) as $step) {
+            if ($this->alone($step) > 0 && hrtime(true) >= $deadline) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Once a day, within the time budget: deletes detailed aggregates older
+     * than `privacy.retention_months` (the daily totals stay: the trend compares
+     * up to three years), and adds up the rows a flood of made-up values added
+     * (DailyCap). In this order: what is too old goes, however long the rest
+     * takes. Also forgets positions of spool files that were left behind.
      *
      * In small steps, each committed on its own. After a step that changed
      * something past the deadline the next rollup goes on: what is done has
@@ -284,8 +329,6 @@ final readonly class RollupService
      */
     private function purgeSteps(RequestAnalyticsConfig $config, string $today): iterable
     {
-        yield from $this->dailyCap->steps($today);
-
         $cutoff = $config->firstDetailedDay($today);
         foreach ($cutoff === null ? [] : $this->aggregates->detailed() as $aggregate) {
             yield fn (): int => (int) $this->database->connection()->executeStatement(sprintf('DELETE FROM %s WHERE day < :cutoff', $aggregate->table), [
@@ -293,6 +336,7 @@ final readonly class RollupService
             ]);
         }
 
+        yield from $this->dailyCap->steps($today);
         yield from $this->dailyCap->stepsOfOldDays($today);
     }
 
