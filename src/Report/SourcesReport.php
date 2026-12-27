@@ -75,17 +75,7 @@ final readonly class SourcesReport
             $sources[$key]['paths'][$row['path']] = ($sources[$key]['paths'][$row['path']] ?? 0) + $row['visits'];
         }
 
-        $rows = [];
-        foreach (self::foldSources($sources, $previous instanceof DayRange ? $channelsBefore : null, $threshold) as $source) {
-            $rows[] = [
-                'channel' => $source['channel'],
-                'source' => $source['source'],
-                'visits' => $source['visits'],
-                'previous' => $source['previous'],
-                'landing' => $this->landing($source['paths'], $threshold),
-            ];
-        }
-
+        $rows = self::foldSources($sources, $previous instanceof DayRange ? $channelsBefore : null, $threshold);
         $max = $rows === [] ? 0 : max(array_column($rows, 'visits'));
         $rows = array_values(array_filter($rows, static fn (array $row): bool => ($channel === null || $row['channel'] === $channel)
             && ($search === '' || mb_stripos($row['source'], $search) !== false || mb_stripos($row['channel'], $search) !== false)));
@@ -93,6 +83,9 @@ final readonly class SourcesReport
 
         $pages = max(1, (int) ceil(count($rows) / self::PER_PAGE));
         $page = min(max(1, $page), $pages);
+        // Only the rows that are shown need their landing pages.
+        $shown = array_slice($rows, ($page - 1) * self::PER_PAGE, self::PER_PAGE);
+        $titles = $this->titles($shown);
         arsort($channels);
 
         return [
@@ -113,7 +106,13 @@ final readonly class SourcesReport
             'perPage' => self::PER_PAGE,
             'total' => count($rows),
             'max' => $max,
-            'rows' => array_slice($rows, ($page - 1) * self::PER_PAGE, self::PER_PAGE),
+            'rows' => array_map(fn (array $source): array => [
+                'channel' => $source['channel'],
+                'source' => $source['source'],
+                'visits' => $source['visits'],
+                'previous' => $source['previous'],
+                'landing' => $this->landing($source['paths'], $titles, $threshold),
+            ], $shown),
             ...$this->query->counts($range),
         ];
     }
@@ -167,6 +166,8 @@ final readonly class SourcesReport
             $campaigns[$name]['paths'][$row['path']] = ($campaigns[$name]['paths'][$row['path']] ?? 0) + $row['visits'];
         }
 
+        $titles = $this->titles($campaigns);
+
         return [
             'from' => $range->from,
             'to' => $range->to,
@@ -178,7 +179,7 @@ final readonly class SourcesReport
                 'last' => $campaign['last'],
                 'series' => array_values($campaign['series']),
                 'origins' => self::origins($campaign['origins'], $campaign['visits'], $threshold),
-                'landing' => $this->landing($campaign['paths'], $threshold),
+                'landing' => $this->landing($campaign['paths'], $titles, $threshold),
             ], array_values($campaigns)),
         ];
     }
@@ -220,6 +221,7 @@ final readonly class SourcesReport
         }
 
         usort($aliases, static fn (array $a, array $b): int => [$b['visits'], $a['via']] <=> [$a['visits'], $b['via']]);
+        $titles = $this->titles($aliases);
 
         return [
             'from' => $range->from,
@@ -228,7 +230,7 @@ final readonly class SourcesReport
                 'via' => (string) $alias['via'],
                 'visits' => $alias['visits'],
                 'origins' => self::origins($alias['origins'], $alias['visits'], $threshold),
-                'landing' => $this->landing($alias['paths'], $threshold),
+                'landing' => $this->landing($alias['paths'], $titles, $threshold),
             ], $aliases),
         ];
     }
@@ -317,15 +319,28 @@ final readonly class SourcesReport
     }
 
     /**
+     * The titles of the site's pages, thousands of them, from the cache: read
+     * once for a report, and not at all for one without rows.
+     *
+     * @param array<array-key, mixed> $rows
+     *
+     * @return array<string, string> path => title
+     */
+    private function titles(array $rows): array
+    {
+        return $rows === [] ? [] : $this->catalog->pages();
+    }
+
+    /**
      * The top landing pages, titled; pages below the threshold are left out.
      *
      * @param array<string, int> $paths
+     * @param array<string, string> $titles
      *
      * @return Landing
      */
-    private function landing(array $paths, int $threshold): array
+    private function landing(array $paths, array $titles, int $threshold): array
     {
-        $titles = $this->catalog->pages();
         $prefixes = $this->catalog->locales();
         $default = $this->catalog->defaultLocale();
 
