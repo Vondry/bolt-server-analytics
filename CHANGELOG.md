@@ -6,6 +6,42 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Upgrading
+
+- On Symfony 6.4, version 6.4.53 of `symfony/routing`, `symfony/security-core` and `symfony/security-http` is required
+  (was 6.4.0). If your site has older ones, update with `-W` (`composer update tomvondracek/bolt-request-analytics -W`),
+  otherwise Composer keeps the extension at its current version.
+- Statistics that are already stored are not changed. If your links may have carried e-mail addresses that are encoded
+  twice (see below), look for `%40` in the pages, broken links, searches and campaigns of the Analytics page. "Manage
+  statistics" there deletes the last days up to today, or everything; single rows cannot be deleted.
+- Visits that wait in the database after a flood are counted first, by the next rollups.
+
+### Security
+
+- E-mail addresses that are percent-encoded more than once (`jan%2540example.com`, as from a redirect or a newsletter
+  tool) are removed from paths, search terms, UTM values and the debug dump too.
+- Random tokens of 20 or more letters and digits in `utm_campaign` and `utm_source` are stored as `:id`, as in paths.
+  They can name a single recipient of a newsletter. Names of campaigns stay as they are, also long ones.
+- Only the first 2,048 bytes of a User-Agent are read. The time to classify a longer one grew with the square of its
+  length: 0.15 s for 64 KB, on servers that let such a header through.
+- Requires versions of `symfony/routing`, `symfony/security-core` and `symfony/security-http` without known
+  vulnerabilities, also on Symfony 6.4.
+
+### Changed
+
+- A day with more than 50,000 different values in a table is added up as "(other)" while it is still being counted, not
+  only the next day. The totals stay the same.
+- The daily cleanup deletes what is older than `privacy.retention_months` first, then adds up flooded days.
+
+### Fixed
+
+- A rollup moves only as many visits into the database as it counts next. Before, with more visits than a rollup can
+  count, those it only moved piled up in the database, where `collector.max_spool_mb` does not apply. Now the backlog
+  stays in the spool and within that limit, and a rollup under load counts about four times as many visits.
+- The cleanup after a flood could take longer than PHP lets a request run (8 s for a day with a million made-up
+  addresses). Then it started again with every rollup, and the retention did not run.
+- The Sources card reads the pages of the site from the cache once, not for every source.
+
 ## [1.4.2] - 2026-12-26
 
 ### Changed

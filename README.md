@@ -194,8 +194,9 @@ For the visits from Google there is a remedy: with `refuse_google_prefetch: true
 open a little slower. A change takes up to a day.
 
 **Aggregate.** The rollup moves spool lines into the database and rolls them into daily aggregate tables, within a
-time budget; a backlog is worked off over several runs. It is safe to stop at any point: no line is ever counted
-twice, also with several servers. Only one rollup runs at a time.
+time budget; a backlog is worked off over several runs. It moves only what it counts next, so a backlog waits in the
+spool, within `max_spool_mb`. It is safe to stop at any point: no line is ever counted twice, also with several
+servers. Only one rollup runs at a time.
 
 It runs when an administrator opens the dashboard, and on visits: at most every `visit_interval_minutes` (an hour), a
 request starts one once its page has been sent, like WordPress's WP-Cron. That is only done where the page is out
@@ -368,7 +369,8 @@ the redirect itself:
   when shown.
 - **Floods:** made-up values (random missing pages, Referers, search terms, campaigns) can't fill the database: of a day
   with more than 5 000 rows in one table, the values with the most hits over 28 days stay, and the others are added up
-  as "(other)". Of missing pages, 500 a day stay once they are older than 90 days. The totals stay right. Reports read
+  as "(other)". That happens the next day, or at once when a day has more than 50 000 rows, far more than a busy site
+  has. Of missing pages, 500 a day stay once they are older than 90 days. The totals stay right. Reports read
   the 5 000 largest groups and count the rest, so their memory use does not depend on what somebody sends. The
   User-Agent is classified in each process, with no shared cache anybody could fill.
 - **Debug dump:** off by default, ends by itself (`debug.until`, `debug.max_mb`, deleted 7 days later), never holds a
@@ -376,10 +378,12 @@ the redirect itself:
 - **At rest:** files are owner-and-group only and never in the public folder. Deleted rows are overwritten
   (`secure_delete`); `request-analytics:install --vacuum` also compacts an older SQLite file.
 - **Stored:** daily counters only, each dimension in a separate table, so no row describes a single visitor. Raw rows
-  (one per request, with its hour) wait for the next rollup, by default an hour at most (a visit starts one);
-  `privacy.raw_max_days` deletes those that wait longer, e.g. while the database is unreachable. No IP, identifier, raw header or exact time. E-mail addresses
-  and phone numbers are removed from paths, search terms and UTM values; ids (5+ digits, UUIDs, hashes) in UTM values
-  are stored as `:id`, as in paths.
+  (one per request, with its hour) wait for the next rollup, by default an hour at most (a visit starts one); longer
+  only while more visits arrive than the rollups can count. `privacy.raw_max_days` deletes those that wait longer in the
+  spool, e.g. while the database is unreachable. No IP, identifier, raw header or exact time. E-mail addresses and phone
+  numbers are removed from paths, search terms and UTM values, e-mail addresses also when they are percent-encoded more
+  than once; ids (5+ digits, UUIDs, hashes, random tokens of 20+ letters and digits) in UTM values are stored as `:id`,
+  as in paths. A random token that looks like a name can be missed: put no personal codes in `utm_*`.
 - **Opt-out:** GPC and DNT are honoured. A German court has held DNT to be a valid objection under the GDPR
   (LG Berlin, 16 O 420/19): `opt_out_mode: minimal` still counts the page, without anything about the visitor;
   `skip` counts nothing.
