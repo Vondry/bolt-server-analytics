@@ -31,6 +31,13 @@ use TomVondracek\RequestAnalytics\Storage\TableNames;
  * a backlog of the spool can still reach: a table and day at a time, so the
  * cleanup can stop in between.
  *
+ * A day that is still being counted (today, or one of a backlog) is only
+ * capped from GROWING_MAX_ROWS rows on, after every chunk of the rollup. A step
+ * rewrites a whole day in one transaction, so a day must not grow until that
+ * takes longer than PHP lets a request run: 0.5 s with 100 000 rows, but 8 s
+ * with a million. Values that come later add to the "other" rows with the next
+ * step; the totals are the same however many steps there were.
+ *
  * Missing pages are what a flood leaves most of, and an old one that was asked
  * for once tells nothing any more. So once a day is older than any window of
  * the insights, it keeps only OLD_MAX_ROWS of them: else a year of a permanent
@@ -42,6 +49,13 @@ final readonly class DailyCap
      * Rows of a day in one table.
      */
     public const MAX_ROWS = 5000;
+
+    /**
+     * Rows of a day in one table from which on it is capped although it is
+     * still being counted: ten times MAX_ROWS, more than a busy site has, so
+     * there "(other)" never shows before the day is over.
+     */
+    public const GROWING_MAX_ROWS = 50_000;
 
     /**
      * Missing pages of a day once it is older than OLD_AFTER_DAYS.
@@ -69,6 +83,7 @@ final readonly class DailyCap
         private TableNames $tables,
         private int $maxRows = self::MAX_ROWS,
         private int $oldMaxRows = self::OLD_MAX_ROWS,
+        private int $growingMaxRows = self::GROWING_MAX_ROWS,
     ) {
     }
 
@@ -85,6 +100,19 @@ final readonly class DailyCap
     {
         foreach ($this->tables() as $table => [$columns, $other]) {
             yield from $this->stepsOf($table, $columns, $other, $this->maxRows, self::daysBefore($today, self::DAYS_CHECKED), $today);
+        }
+    }
+
+    /**
+     * The same for the days that are still being counted, today too: only those
+     * with more than GROWING_MAX_ROWS rows.
+     *
+     * @return iterable<Closure(): int>
+     */
+    public function stepsOfGrowingDays(string $today): iterable
+    {
+        foreach ($this->tables() as $table => [$columns, $other]) {
+            yield from $this->stepsOf($table, $columns, $other, $this->maxRows, self::daysBefore($today, self::DAYS_CHECKED), '9999-12-31', $this->growingMaxRows);
         }
     }
 
@@ -107,15 +135,17 @@ final readonly class DailyCap
      *
      * @param non-empty-list<string> $columns
      * @param array<string, string> $other
+     * @param int $maxRows what a day is capped to
      * @param string $from first day
      * @param string $until the day after the last
+     * @param int|null $moreThan only days with more rows; null = $maxRows
      *
      * @return iterable<Closure(): int>
      */
-    private function stepsOf(string $table, array $columns, array $other, int $maxRows, string $from, string $until): iterable
+    private function stepsOf(string $table, array $columns, array $other, int $maxRows, string $from, string $until, ?int $moreThan = null): iterable
     {
         // The table names and the limit are the extension's own.
-        $days = $this->database->connection()->fetchFirstColumn(sprintf('SELECT day FROM %s WHERE day >= :from AND day < :until GROUP BY day HAVING COUNT(*) > %d ORDER BY day DESC', $table, $maxRows), [
+        $days = $this->database->connection()->fetchFirstColumn(sprintf('SELECT day FROM %s WHERE day >= :from AND day < :until GROUP BY day HAVING COUNT(*) > %d ORDER BY day DESC', $table, $moreThan ?? $maxRows), [
             'from' => $from,
             'until' => $until,
         ]);

@@ -8,6 +8,7 @@ use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
+use TomVondracek\RequestAnalytics\Collector\Hit;
 use TomVondracek\RequestAnalytics\Insight\DatabaseInsightData;
 use TomVondracek\RequestAnalytics\Insight\InsightContext;
 use TomVondracek\RequestAnalytics\Insight\Rule\BrokenLinkRule;
@@ -120,6 +121,27 @@ final class FloodTest extends TestCase
             ['(other)', self::ROWS],
             ['partner.example', 30],
         ], array_map(static fn (array $row): array => [$row['source'], $row['visits']], $sources['rows']));
+    }
+
+    /**
+     * A day of a flood must not grow to a million rows before anybody caps it: that takes longer
+     * than PHP lets a request run.
+     */
+    public function testAFloodedDayIsCappedWhileItIsStillCounting(): void
+    {
+        $connection = $this->pipeline->database->connection;
+        $table = $this->pipeline->database->tables->notFound();
+        $connection->executeStatement(sprintf("INSERT INTO %s (day, path, ref, hits) WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < %d) SELECT '2026-11-13', '/x-' || n, '', 1 FROM c", $table, self::ROWS));
+        $this->pipeline->notFound('2026-11-13', '/old-program', 7, '/kapely');
+        $this->pipeline->spoolWriter()
+            ->write(new Hit('2026-11-13', 10, Hit::KIND_NOT_FOUND, '/just-now'));
+
+        $this->pipeline->rollupService()
+            ->rollup();
+
+        self::assertLessThanOrEqual(5000, $this->pipeline->database->count($table), 'rows of today');
+        self::assertSame(self::ROWS + 7 + 1, $connection->fetchOne(sprintf('SELECT SUM(hits) FROM %s', $table)), 'the total is as it was');
+        self::assertSame(7, $connection->fetchOne(sprintf("SELECT hits FROM %s WHERE path = '/old-program'", $table)));
     }
 
     /**

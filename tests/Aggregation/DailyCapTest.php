@@ -72,7 +72,8 @@ final class DailyCapTest extends TestCase
     }
 
     /**
-     * Today is still counting; days long before cannot change any more.
+     * Today is still counting (see testADayThatIsStillCountedHasAHigherLimit()); days long before
+     * cannot change any more.
      */
     public function testOnlyTheDaysBeforeTodayAreChecked(): void
     {
@@ -84,6 +85,67 @@ final class DailyCapTest extends TestCase
 
         self::assertSame(0, $this->fold(3));
         self::assertCount(10, $this->paths());
+    }
+
+    /**
+     * Today is only capped once it has far more rows than a day may keep, and so is a day that a
+     * backlog still adds to.
+     */
+    public function testADayThatIsStillCountedHasAHigherLimit(): void
+    {
+        foreach (['2026-11-13' => 8, '2026-11-12' => 9, '2026-11-10' => 9, '2026-09-01' => 9] as $day => $rows) {
+            for ($index = 1; $index <= $rows; ++$index) {
+                $this->pipeline->search($day, 'random ' . $index, 1);
+            }
+        }
+        $terms = fn (string $day): int => count(array_filter($this->pipeline->database->rows($this->pipeline->database->tables->search()), static fn (array $row): bool => is_string($row['day']) && str_starts_with($row['day'], $day)));
+        $cap = $this->pipeline->dailyCap(3, growingMaxRows: 8);
+
+        self::assertSame(8 + 8, self::runAll($cap->stepsOfGrowingDays('2026-11-13')));
+        self::assertSame([8, 1, 1, 9], array_map($terms, ['2026-11-13', '2026-11-12', '2026-11-10', '2026-09-01']), 'today is at the limit, not above it; September cannot change any more');
+
+        $this->pipeline->search('2026-11-13', 'one more', 1);
+        self::assertSame(8, self::runAll($cap->stepsOfGrowingDays('2026-11-13')));
+        self::assertSame(1, $terms('2026-11-13'));
+    }
+
+    /**
+     * Capped after every few hits or once at the end: the day has the same total, and the values
+     * that come back are still there by name.
+     */
+    public function testCappingADaySeveralTimesKeepsItsTotals(): void
+    {
+        $tables = $this->pipeline->database->tables;
+        $sum = fn (string $table): mixed => $this->pipeline->database->connection->fetchOne(sprintf("SELECT SUM(hits) FROM %s WHERE day = '2026-11-13'", $table));
+        $this->pipeline->sources('2026-11-12', '/program', 50, 'referral', 'partner.example');
+        $cap = $this->pipeline->dailyCap(4, growingMaxRows: 6);
+        $totals = [
+            'referral' => 0,
+            'campaign' => 0,
+        ];
+
+        for ($round = 1; $round <= 5; ++$round) {
+            for ($index = 1; $index <= 7; ++$index) {
+                $channel = $index % 2 === 0 ? 'referral' : 'campaign';
+                $this->pipeline->sources('2026-11-13', '/made-up-' . $round, $index, $channel, 'made up ' . $round . ' ' . $index);
+                $this->pipeline->notFound('2026-11-13', '/random-' . $round . '-' . $index, 2);
+                $totals[$channel] += $index;
+            }
+            if ($round === 3) {
+                $this->pipeline->sources('2026-11-13', '/program', 2, 'referral', 'partner.example');
+                $totals['referral'] += 2;
+            }
+
+            self::assertGreaterThan(0, self::runAll($cap->stepsOfGrowingDays('2026-11-13')));
+            self::assertEquals(array_sum($totals), $sum($tables->sources()));
+            self::assertEquals(14 * $round, $sum($tables->notFound()));
+        }
+
+        $report = $this->pipeline->sourcesReport()
+            ->sources('2026-11-13', '2026-11-13', 1);
+        self::assertEquals($totals, array_column($report['channels'], 'visits', 'channel'), 'also of each channel');
+        self::assertSame(2, array_column($report['rows'], 'visits', 'source')['partner.example'] ?? null);
+        self::assertSame(['(other)'], $this->paths());
     }
 
     public function testEachTableIsCappedOnItsOwn(): void

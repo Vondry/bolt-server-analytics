@@ -65,6 +65,19 @@ final class Normalizer
     private const EMAIL = '/[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+/u';
 
     /**
+     * The `@` of an address that is still encoded, however often: a link that
+     * went through a redirect or a newsletter tool can be encoded twice or more
+     * (`jan%2540example.cz`). Only between a name and a domain, so `50%40vikend`
+     * and `bolt%406.1` stay as they are. The lengths keep it fast.
+     */
+    private const ENCODED_AT = '/(?<=[^\s@\/])%(?:25)*40(?=(?:[\p{L}\p{M}\p{N}%_-]{1,200}\.){1,8}\p{L}{2})/iu';
+
+    /**
+     * A word of a campaign that may be a random token: see isRandom().
+     */
+    private const LONG_WORD = '/[A-Za-z0-9]{20,}/';
+
+    /**
      * Characters a path keeps as they are: letters, marks and digits of any
      * script and those of an address (RFC 3986 `pchar` and `/`). Any other is
      * stored percent-encoded. For a character class delimited by `#`.
@@ -110,9 +123,7 @@ final class Normalizer
         $path = '/' . mb_trim($path, '/');
 
         // Always, whatever route_templates says: an address names a person.
-        if (str_contains($path, '@')) {
-            $path = preg_replace(self::EMAIL, self::REDACTED, $path) ?? self::REDACTED;
-        }
+        $path = self::withoutEmails($path);
 
         if (preg_match('~\d~', $path) === 1) {
             $segments = explode('/', $path);
@@ -149,10 +160,9 @@ final class Normalizer
         }
 
         $term = preg_replace([
-            self::EMAIL,
             '/\+?\d[\d\s().\/-]{5,}\d/u',
             '/\d{6,}/',
-        ], self::REDACTED, $term) ?? self::REDACTED;
+        ], self::REDACTED, self::withoutEmails($term)) ?? self::REDACTED;
 
         return mb_substr($term, 0, self::TERM_LENGTH);
     }
@@ -163,10 +173,13 @@ final class Normalizer
      * per recipient. E-mail addresses and phone numbers (9+ digits, also
      * with single separators: also a long id, or two dates in a row) are
      * redacted; other ids become `:id`, as in paths: UUIDs, hashes of 16+ hex
-     * characters and numbers of 5 to 8 digits (`uid-48213377` is `uid-:id`).
+     * characters, random tokens of 20+ letters and digits, and numbers of 5 to
+     * 8 digits (`uid-48213377` is `uid-:id`).
      */
     public static function campaign(string $value): string
     {
+        // Before it is lowercase: capitals tell a token from a name.
+        $value = preg_replace_callback(self::LONG_WORD, static fn (array $word): string => self::isRandom($word[0]) ? self::ID : $word[0], $value) ?? '';
         $value = self::label($value, 4 * self::LABEL_LENGTH);
         if ($value === '') {
             return '';
@@ -175,7 +188,7 @@ final class Normalizer
         // In this order: an address first, ids before the digits of a UUID
         // look like a phone number, a phone number before its digits look
         // like an id.
-        $value = preg_replace(self::EMAIL, self::REDACTED, $value) ?? self::REDACTED;
+        $value = self::withoutEmails($value);
         $value = preg_replace([
             '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/',
             '/(?<![0-9a-z])[0-9a-f]{16,}(?![0-9a-z])/',
@@ -253,6 +266,27 @@ final class Normalizer
             [self::ID_SEGMENT, self::TOKEN_SEGMENT, self::LOWERCASE_TOKEN_SEGMENT, self::JWT_SEGMENT],
             static fn (string $pattern): bool => preg_match($pattern, $segment) === 1
         );
+    }
+
+    private static function withoutEmails(string $value): string
+    {
+        if (str_contains($value, '%')) {
+            $value = preg_replace(self::ENCODED_AT, '@', $value) ?? self::REDACTED;
+        }
+
+        return str_contains($value, '@') ? preg_replace(self::EMAIL, self::REDACTED, $value) ?? self::REDACTED : $value;
+    }
+
+    /**
+     * Whether a long word without separators is a random token rather than a
+     * name: in a token, letters, capitals and digits take turns all the time
+     * (`aB3dE5fG7h…`), in `BlackFriday2026NewsletterCZ` at a few places. A
+     * capital that begins a word is no turn. Random ones have some 9 turns in
+     * 20 characters; more than one in 4 is taken for a token.
+     */
+    private static function isRandom(string $word): bool
+    {
+        return 4 * (int) preg_match_all('/(?<=[a-z])[A-Z0-9]|(?<=[A-Z])[0-9]|(?<=[0-9])[A-Za-z]/', $word) > mb_strlen($word);
     }
 
     /**

@@ -88,8 +88,9 @@ collector:
   # rollup (aggregation, below) moves the lines into the database.
   spool_dir: '%kernel.project_dir%/var/request-analytics/spool'
   # When the rollup cannot run for long (its database unreachable, nobody logs
-  # in and no cron), the spool would fill the disk. From this size on, visits
-  # are dropped (and logged) until the rollup has worked it off. 0 = no limit.
+  # in and no cron), or more visits arrive than it can count, the spool would
+  # fill the disk. From this size on, visits are dropped (and logged) until the
+  # rollup has worked it off. 0 = no limit.
   max_spool_mb: 1024
 
 # The rollup moves the visits from the spool into the statistics. It runs when

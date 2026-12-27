@@ -23,6 +23,11 @@ final class PackageTest extends TestCase
     public static function tooOld(): iterable
     {
         yield 'Twig with CVE-2026-156285 to CVE-2026-156288' => ['twig/twig', '3.32.0', '3.32.1'];
+        // Bolt requires Symfony 6.4, but these come with other packages, also in version 7.
+        foreach (['symfony/routing', 'symfony/security-core', 'symfony/security-http'] as $package) {
+            yield $package . ' 6.4 with the vulnerabilities of December 2026' => [$package, '6.4.52', '6.4.53'];
+            yield $package . ' 7 with the vulnerabilities of December 2026' => [$package, '7.4.26', '7.4.27'];
+        }
         yield 'DBAL without introspectTableByUnquotedName()' => ['doctrine/dbal', '4.3.4', '4.4.0'];
     }
 

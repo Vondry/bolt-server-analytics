@@ -12,6 +12,10 @@ namespace TomVondracek\RequestAnalytics\Collector;
  * It takes some 15 µs; a shared cache (APCu) would save little, and anybody
  * could fill it with made-up User-Agents, pushing out the caches of the site
  * and of other sites on the server.
+ *
+ * Only the first MAX_LENGTH bytes are read. The time some patterns take grows
+ * with the square of the length, and a server may let a header of many
+ * kilobytes through.
  */
 final class UserAgentParser
 {
@@ -246,6 +250,13 @@ final class UserAgentParser
     private const SAFARI_WITH_FETCH_METADATA = 1604;
     private const MEMO_SIZE = 256;
 
+    /**
+     * Bytes of a User-Agent that are read and kept. Browsers send 100 to 300;
+     * apps with a web view (Facebook, Instagram, WeChat) name themselves at the
+     * end of some 500, rarely more.
+     */
+    private const MAX_LENGTH = 2048;
+
     /** @var array<string, UserAgentInfo> */
     private array $memo = [];
 
@@ -254,6 +265,7 @@ final class UserAgentParser
      */
     public function parse(string $userAgent): UserAgentInfo
     {
+        $userAgent = mb_substr($userAgent, 0, self::MAX_LENGTH, '8bit');
         if (isset($this->memo[$userAgent])) {
             return $this->memo[$userAgent];
         }

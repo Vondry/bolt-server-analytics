@@ -47,6 +47,13 @@ final class NormalizerTest extends TestCase
         yield 'without leading slash' => ['program', '/program'];
         yield 'e-mail address is redacted' => ['/unsubscribe/jan.novak@example.cz', '/unsubscribe/(redacted)'];
         yield 'encoded e-mail address is redacted' => ['/odhlasit/jan%40example.cz/hotovo', '/odhlasit/(redacted)/hotovo'];
+        // A link that went through a redirect or a newsletter tool is encoded once more.
+        yield 'e-mail address encoded twice is redacted' => ['/odhlasit/jan.novak%2540example.cz/hotovo', '/odhlasit/(redacted)/hotovo'];
+        yield 'e-mail address encoded four times is redacted' => ['/odhlasit/jan%25252540mail.example.cz', '/odhlasit/(redacted)'];
+        yield 'e-mail address with a tag encoded twice is redacted' => ['/odhlasit/jan%252Bnews%2540p%25C5%2599%25C3%25ADklad.cz', '/odhlasit/(redacted)'];
+        yield 'encoded at sign without a domain stays' => ['/sleva/50%2540vikend', '/sleva/50%40vikend'];
+        yield 'encoded at sign in a version stays' => ['/docs/bolt%25406.1', '/docs/bolt%406.1'];
+        yield 'encoded percent sign stays' => ['/sleva-50%2525', '/sleva-50%25'];
     }
 
     #[DataProvider('templatedPaths')]
@@ -114,6 +121,9 @@ final class NormalizerTest extends TestCase
         yield 'long digit run' => ['objednávka 20261113', 'objednávka (redacted)'];
         yield 'short numbers stay' => ['rockfest 2026', 'rockfest 2026'];
         yield 'price stays' => ['vstupenky 450 kč', 'vstupenky 450 kč'];
+        yield 'e-mail encoded twice' => ['kontakt jan.novak%40example.com', 'kontakt (redacted)'];
+        yield 'e-mail encoded four times' => ['Jan%252540Example.com', '(redacted)'];
+        yield 'percent signs stay' => ['sleva 50% a 40%', 'sleva 50% a 40%'];
     }
 
     public function testSearchTermIsTruncatedTo64Characters(): void
@@ -146,6 +156,21 @@ final class NormalizerTest extends TestCase
         yield 'truncated' => [str_repeat('x', 100), str_repeat('x', 64)];
         yield 'no marker cut in two' => [str_repeat('x', 60) . ' jane@example.com', str_repeat('x', 60)];
         yield 'long id is redacted as a phone number' => ['uid-482133771', 'uid-(redacted)'];
+        yield 'e-mail address encoded twice' => ['jane.doe%40gmail.com', '(redacted)'];
+        yield 'e-mail address encoded three times' => ['spring jane%2540gmail.com', 'spring (redacted)'];
+        yield 'token of a recipient' => ['aB3dE5fG7hJ9kL1mN3pQ5rS', ':id'];
+        yield 'token of a recipient behind a name' => ['spring_9k3j2h4g5f6d7s8a9q0w1e2r3t', 'spring_:id'];
+        yield 'token with few digits' => ['nl-kQvXbTzRmWpLsYcHdJfN4gEa', 'nl-:id'];
+        yield 'address in base64' => ['am9obkBleGFtcGxlLmNvbQ', ':id'];
+        yield 'token as an address' => ['aB3dE5fG7hJ9kL1mN3pQ5rS@example.com', '(redacted)'];
+        // Names, however long, are no tokens.
+        yield 'name with a year' => ['summer-sale-2026', 'summer-sale-2026'];
+        yield 'name with underscores' => ['newsletter_2026_12', 'newsletter_2026_12'];
+        yield 'long name with hyphens' => ['black-friday-2026-early-access-vip-customers-cz', 'black-friday-2026-early-access-vip-customers-cz'];
+        yield 'name in one word' => ['BlackFriday2026NewsletterCZ', 'blackfriday2026newslettercz'];
+        yield 'lowercase name in one word' => ['rockfestkurim2026vstupenky', 'rockfestkurim2026vstupenky'];
+        yield 'name of an ad group' => ['CZ_Search_Brand_Exact_Q4_2026', 'cz_search_brand_exact_q4_2026'];
+        yield 'capitals only' => ['CHRISTMASNEWSLETTERDECEMBER', 'christmasnewsletterdecember'];
     }
 
     public function testLabel(): void

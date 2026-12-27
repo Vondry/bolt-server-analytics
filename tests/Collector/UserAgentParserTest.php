@@ -284,6 +284,48 @@ final class UserAgentParserTest extends TestCase
         self::assertEquals($first, $this->parser->parse('Agent/0'));
     }
 
+    /**
+     * The patterns take longer the longer the header is, with the square of it, and the memo keeps
+     * it: neither may depend on what somebody sends.
+     */
+    public function testOnlyTheBeginningOfAnEndlessUserAgentIsRead(): void
+    {
+        $endless = Requests::CHROME . ' ' . str_repeat('x', 100_000);
+
+        $info = $this->parser->parse($endless . ' Googlebot/2.1');
+
+        self::assertSame(['chrome', 'windows', null], [$info->browser, $info->os, $info->bot], 'what is far behind is not read');
+        self::assertSame($info, $this->parser->parse($endless . ' Bingbot/2.0'), 'and not kept: both are one entry of the memo');
+    }
+
+    /**
+     * The longest browsers there are: apps with a web view name themselves at the end.
+     */
+    #[DataProvider('longBrowsers')]
+    public function testLongUserAgentsOfAppsAreReadToTheEnd(string $userAgent, string $marker): void
+    {
+        self::assertGreaterThan(300, mb_strlen($userAgent));
+        $info = $this->parser->parse($userAgent);
+        self::assertSame([true, null], [$info->inApp, $info->bot]);
+
+        // Something in front of it as long as everything an app says about itself.
+        $longer = str_replace($marker, str_repeat('Feature/1.0 ', 75) . $marker, $userAgent);
+        self::assertGreaterThan(1200, mb_strlen($longer));
+        self::assertEquals($info, $this->parser->parse($longer), $marker . ' still counts');
+        self::assertSame('googlebot', $this->parser->parse($longer . ' Googlebot/2.1')->bot);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function longBrowsers(): iterable
+    {
+        yield 'Facebook on Android' => ['Mozilla/5.0 (Linux; Android 15; SM-S928B Build/AP3A.240905.015.A2; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.7499.34 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/540.0.0.48.148;IABMV/1;FBLC/cs_CZ;FBCR/O2 CZ;FBMF/samsung;FBBD/samsung;FBDV/SM-S928B;FBSV/15;FBCA/arm64-v8a:;FBDM/{density=3.0,width=1080,height=2214};FBPN/com.facebook.katana;]', '[FB_IAB/'];
+        yield 'Facebook on iPhone' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22H20 [FBAN/FBIOS;FBAV/540.0.0.41.66;FBBV/780000000;FBDV/iPhone17,2;FBMD/iPhone;FBSN/iOS;FBSV/18.7.2;FBSS/3;FBCR/;FBID/phone;FBLC/cs_CZ;FBOP/5;FBRV/780000000;IABMV/1;FBNV/5;FBSC/dark;FBDM/{density=3.0,width=1320,height=2868}]', '[FBAN/'];
+        yield 'Instagram on Android' => ['Mozilla/5.0 (Linux; Android 16; Pixel 9 Pro XL Build/BP2A.250605.031.A2; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.7499.34 Mobile Safari/537.36 Instagram 410.0.0.50.71 Android (36/16; 480dpi; 1344x2992; Google/google; Pixel 9 Pro XL; komodo; komodo; cs_CZ; 847000000; IABMV/1) NV/5 (FastDC; hermes)', 'Instagram '];
+        yield 'WeChat on Android' => ['Mozilla/5.0 (Linux; Android 14; 23127PN0CC Build/UKQ1.230804.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.6478.188 Mobile Safari/537.36 XWEB/1260183 MMWEBSDK/20240802 MMWEBID/4021 MicroMessenger/8.0.53.2740(0x28003533) WeChat/arm64 Weixin NetType/WIFI Language/zh_CN ABI/arm64 miniProgram/wx0123456789abcdef', 'MicroMessenger/'];
+    }
+
     public function testMobileClientHintWinsOverTheUserAgent(): void
     {
         $desktop = $this->parser->parse(Requests::CHROME);

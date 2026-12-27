@@ -40,10 +40,10 @@
         "symfony/lock": "^6.4 || ^7.4.26",
         "symfony/polyfill-php84": "^1.43.0",
         "symfony/polyfill-php86": "^1.44.1",
-        "symfony/routing": "^6.4 || ^7.4.27",
-        "symfony/security-core": "^6.4 || ^7.4.27",
+        "symfony/routing": "^6.4.53 || ^7.4.27",
+        "symfony/security-core": "^6.4.53 || ^7.4.27",
         "symfony/security-csrf": "^6.4.31 || ^7.0",
-        "symfony/security-http": "^6.4 || ^7.4.27",
+        "symfony/security-http": "^6.4.53 || ^7.4.27",
         "symfony/string": "^6.4.53 || ^7.0",
         "symfony/yaml": "^6.4.51 || ^7.0",
         "twig/twig": "^3.32.1"
@@ -82,7 +82,7 @@
     "prefer-stable": true,
     "extra": {
         "branch-alias": {
-            "dev-main": "1.4.x-dev"
+            "dev-main": "1.5.x-dev"
         },
         "entrypoint": "TomVondracek\\RequestAnalytics\\Extension"
     },

@@ -124,10 +124,11 @@ final readonly class Pipeline
     /**
      * @param int $maxRows rows of a day in one table
      * @param int $oldMaxRows missing pages of a day that is long past
+     * @param int $growingMaxRows rows from which on a day is capped while it is still counted
      */
-    public function dailyCap(int $maxRows = DailyCap::MAX_ROWS, int $oldMaxRows = DailyCap::OLD_MAX_ROWS): DailyCap
+    public function dailyCap(int $maxRows = DailyCap::MAX_ROWS, int $oldMaxRows = DailyCap::OLD_MAX_ROWS, int $growingMaxRows = DailyCap::GROWING_MAX_ROWS): DailyCap
     {
-        return new DailyCap($this->analyticsDatabase(), $this->database->tables, $maxRows, $oldMaxRows);
+        return new DailyCap($this->analyticsDatabase(), $this->database->tables, $maxRows, $oldMaxRows, $growingMaxRows);
     }
 
     public function eraser(int $lockWaitMs = 0): StatisticsEraser

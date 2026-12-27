@@ -7,6 +7,7 @@ namespace TomVondracek\RequestAnalytics\Tests\Report;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use TomVondracek\RequestAnalytics\Report\PageCatalogInterface;
 use TomVondracek\RequestAnalytics\Report\SourcesReport;
 use TomVondracek\RequestAnalytics\Tests\Support\FakePageCatalog;
 use TomVondracek\RequestAnalytics\Tests\Support\Pipeline;
@@ -165,6 +166,92 @@ final class SourcesReportTest extends TestCase
         self::assertCount(5, $second['rows']);
         self::assertSame(['site19.example', 'site18.example', 'site17.example', 'site16.example', 'site15.example', 'site14.example', 'site13.example', 'site12.example', 'site11.example', 'site10.example'], array_column($search['rows'], 'source'));
         self::assertCount(2, $search['channels'], 'the channels are of all visits');
+    }
+
+    /**
+     * The pages of the site come from the cache, thousands of titles at once: read once for a
+     * report, not for every source, campaign or alias.
+     */
+    public function testPagesOfTheSiteAreReadOnce(): void
+    {
+        for ($index = 1; $index <= 30; ++$index) {
+            $this->pipeline->sources('2026-11-10', '/page/program', $index, 'referral', sprintf('site%02d.example', $index), 'campaign ' . $index);
+            $this->pipeline->aliases('2026-11-10', sprintf('poster-%02d', $index), '/page/program', $index);
+        }
+        $catalog = new class() implements PageCatalogInterface {
+            public int $reads = 0;
+
+            public function defaultLocale(): string
+            {
+                return 'en';
+            }
+
+            public function locales(): array
+            {
+                return ['en'];
+            }
+
+            public function pages(): array
+            {
+                ++$this->reads;
+
+                return [
+                    '/page/program' => 'Program',
+                ];
+            }
+        };
+        $report = $this->pipeline->sourcesReport($catalog);
+        $readsOf = [];
+
+        foreach ([
+            'sources' => [20, $report->sources(self::FROM, self::TO, 1)['rows'], $catalog->reads],
+            'the second page of a channel' => [10, $report->sources(self::FROM, self::TO, 1, 'referral', '', 2)['rows'], $catalog->reads],
+            'campaigns' => [30, $report->campaigns(self::FROM, self::TO, 1)['rows'], $catalog->reads],
+            'aliases' => [30, $report->aliases(self::FROM, self::TO, 1)['rows'], $catalog->reads],
+        ] as $name => [$count, $rows, $reads]) {
+            $readsOf[$name] = $reads;
+            self::assertCount($count, $rows, $name);
+            foreach ($rows as $row) {
+                self::assertSame(['Program'], array_column($row['landing'], 'title'), $name);
+            }
+        }
+        self::assertSame([], $report->sources('2026-10-01', '2026-10-02', 1)['rows']);
+
+        self::assertSame([
+            'sources' => 1,
+            'the second page of a channel' => 2,
+            'campaigns' => 3,
+            'aliases' => 4,
+        ], $readsOf, 'reads after each report');
+        self::assertSame(4, $catalog->reads, 'none for a report without rows');
+    }
+
+    /**
+     * Every row has the landing pages of its own source, on every page of the list.
+     */
+    public function testLandingPagesBelongToTheirSource(): void
+    {
+        for ($index = 1; $index <= 25; ++$index) {
+            $this->pipeline->sources('2026-11-10', '/landing-' . $index, $index, $index % 2 === 0 ? 'referral' : 'social', sprintf('site%02d.example', $index));
+        }
+
+        $rows = [
+            ...$this->report()
+                ->sources(self::FROM, self::TO, 1)['rows'],
+            ...$this->report()
+                ->sources(self::FROM, self::TO, 1, page: 2)['rows'],
+            ...$this->report()
+                ->sources(self::FROM, self::TO, 1, 'referral', 'site0')['rows'],
+        ];
+
+        self::assertCount(25 + 4, $rows);
+        foreach ($rows as $row) {
+            self::assertSame([[
+                'path' => '/landing-' . $row['visits'],
+                'title' => null,
+                'visits' => $row['visits'],
+            ]], $row['landing'], $row['source']);
+        }
     }
 
     public function testCampaignsWithTheirVisitsPerDay(): void
