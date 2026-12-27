@@ -301,6 +301,11 @@ final class DebugDumpTest extends TestCase
         yield 'jwt' => ['https://example.com/login/eyJhbGciOi.eyJzdWIiOiIx.SflKxwRJSM', 'https://example.com/login/***'];
         yield 'secret words' => ['https://example.com/?access_token=a&reset-code=b&sid=c&keyword=rock', 'https://example.com/?access_token=***&reset-code=***&sid=***&keyword=***'];
         yield 'e-mail in the path' => ['https://example.com/u/jane%40example.com', 'https://example.com/u/(redacted)'];
+        yield 'e-mail in the path, encoded twice' => ['https://example.com/u/jane%2540example.com/x', 'https://example.com/u/(redacted)/x'];
+        yield 'e-mail in the values that are read, encoded more often' => ['https://example.com/?q=jane%2540example.com&utm_campaign=jane%25252540example.com&utm_content=spring+jane%2540example.com', 'https://example.com/?q=(redacted)&utm_campaign=(redacted)&utm_content=spring+(redacted)'];
+        yield 'e-mail as the name, encoded twice' => ['https://example.com/?jane%2540example.com', 'https://example.com/?(redacted)'];
+        yield 'token behind the name of a campaign' => ['https://example.com/?utm_campaign=spring_9k3j2h4g5f6d7s8a9q0w1e2r3t', 'https://example.com/?utm_campaign=spring_:id'];
+        yield 'encoded at sign without a domain stays' => ['https://example.com/sleva/50%2540vikend?utm_campaign=50%2540vikend', 'https://example.com/sleva/50%2540vikend?utm_campaign=50%2540vikend'];
         yield 'names in one word' => ['https://example.com/cb?accessToken=abc&resetToken=x&sessionId=1234&jwt=eyJhbGciOi', 'https://example.com/cb?accessToken=***&resetToken=***&sessionId=***&jwt=***'];
         yield 'any other name' => ['https://example.com/?x=eyJhbGciOi.eyJzdWIiOiIx.SflKxwRJSM&invite=1&q=rock', 'https://example.com/?x=***&invite=***&q=rock'];
         yield 'token in a value that is read' => ['https://example.com/?utm_campaign=aB3dE5fG7hJ9kL1mN3pQ&q=jane%40example.com', 'https://example.com/?utm_campaign=***&q=(redacted)'];

@@ -334,15 +334,21 @@ final readonly class DebugDump
     }
 
     /**
-     * E-mail addresses masked, also percent-encoded ones (`jane%40example.com`).
+     * E-mail addresses masked, also percent-encoded ones (`jane%40example.com`),
+     * however often they were encoded (`jane%2540example.com`). What holds none
+     * stays as it was sent.
      */
     private static function withoutEmails(string $value): string
     {
-        $decoded = rawurldecode(str_replace('+', ' ', $value));
+        // `%2540` is `%40` encoded once more: all of them at once, as there can be thousands.
+        $once = preg_replace('/%(?:25)+(?=[0-9a-f]{2})/i', '%', $value) ?? $value;
+        $decoded = rawurldecode(str_replace('+', ' ', $once));
         if (! str_contains($decoded, '@')) {
             return $value;
         }
 
-        return preg_replace(self::EMAIL, '(redacted)', $decoded) ?? self::MASK;
+        $masked = preg_replace(self::EMAIL, '(redacted)', $decoded) ?? self::MASK;
+
+        return $masked === $decoded ? $value : $masked;
     }
 }
