@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.1] - 2027-01-01
+
+### Changed
+
+- On Symfony 7, the current patch releases of `symfony/http-foundation` and `symfony/lock`
+  (`^7.4.28`) are required. Symfony 6.4 requirements are unchanged.
+
+### Development
+
+- Temporarily ignored the two `api-platform/core` advisories (`PKSA-y368-ctxy-f5hd`,
+  `PKSA-18x2-3py2-6t3d`) already fixed in 4.3.24 (`api-platform/core#9107`) while their metadata
+  still lists `<4.4.13`.
+- Development dependencies updated: Bolt Core 6.1.11, PHPUnit 12.5.52, ECS 13.4.2 and Rector 2.9.8.
+
 ## [1.5.0] - 2026-12-27
 
 ### Upgrading
@@ -298,7 +312,8 @@ If your config file lists `exclude_paths`, add `'/\.well-known/'` and the extens
 - Translations into every language of Bolt's backend, plus Portuguese and
   Romanian.
 
-[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-server-analytics/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/Vondry/bolt-server-analytics/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/Vondry/bolt-server-analytics/compare/v1.4.2...v1.5.0
 [1.4.2]: https://github.com/Vondry/bolt-server-analytics/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/Vondry/bolt-server-analytics/compare/v1.4.0...v1.4.1
